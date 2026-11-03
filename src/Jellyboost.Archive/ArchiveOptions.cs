@@ -20,6 +20,45 @@ public sealed class ArchiveOptions
     /// <summary>Gets or sets the free space to keep on STS, in bytes.</summary>
     public long StsFreeSpaceMarginBytes { get; set; } = 20L * 1024 * 1024 * 1024;
 
+    /// <summary>Gets or sets the free space to keep on LTS, in bytes.</summary>
+    public long LtsFreeSpaceMarginBytes { get; set; } = 1L * 1024 * 1024 * 1024;
+
+    /// <summary>Gets or sets the size of one copy step; also the granularity of progress, throttling and cancellation.</summary>
+    public int CopyBufferBytes { get; set; } = 1024 * 1024;
+
+    /// <summary>Gets or sets how many times a failing job is retried (with back-off) before it is marked failed.</summary>
+    public int MaxAttempts { get; set; } = 4;
+
+    /// <summary>Gets or sets the first retry delay; it doubles with each attempt.</summary>
+    public TimeSpan RetryBackoff { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Gets or sets how long a job deferred for lack of space waits before it is looked at again.</summary>
+    public TimeSpan DeferralDelay { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>Gets or sets how often the mover looks for work when nothing wakes it.</summary>
+    public TimeSpan TickInterval { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Gets or sets how long to wait before retrying arr work that was skipped because the arr was down.</summary>
+    public TimeSpan ArrRetryInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Gets or sets how long LTS counts as awake after its last read or write.</summary>
+    public TimeSpan LtsAwakeWindow { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Gets or sets the first hour (local time, 0-23) of the daily window in which deferred LTS deletes may run regardless; -1 = no window.</summary>
+    public int LtsDeleteWindowStartHour { get; set; } = -1;
+
+    /// <summary>Gets or sets the hour at which that window ends (exclusive).</summary>
+    public int LtsDeleteWindowEndHour { get; set; } = -1;
+
+    /// <summary>Gets or sets how many bytes a prewarm reads.</summary>
+    public long PrewarmBytes { get; set; } = 4L * 1024 * 1024;
+
+    /// <summary>Gets or sets how long the same file is not prewarmed again.</summary>
+    public TimeSpan PrewarmDebounce { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Gets or sets the age after which the leak sweep drops a transcode reader no session explains.</summary>
+    public TimeSpan ReaderLeakAge { get; set; } = TimeSpan.FromMinutes(10);
+
     /// <summary>Gets a value indicating whether the archive is configured.</summary>
     public bool Enabled => !string.IsNullOrWhiteSpace(LtsRoot);
 
@@ -35,6 +74,9 @@ public sealed class ArchiveOptions
             LtsRoot = string.IsNullOrWhiteSpace(root) ? null : root,
             ThrottleWhileStreamingBytesPerSecond = Math.Max(0, config.ThrottleWhileStreamingMBps) * 1024L * 1024,
             StsFreeSpaceMarginBytes = Math.Max(0, config.StsFreeSpaceMarginGB) * 1024L * 1024 * 1024,
+            LtsDeleteWindowStartHour = config.LtsDeleteWindowStartHour,
+            LtsDeleteWindowEndHour = config.LtsDeleteWindowEndHour,
+            PrewarmBytes = Math.Max(0, config.PrewarmMB) * 1024L * 1024,
         };
     }
 }

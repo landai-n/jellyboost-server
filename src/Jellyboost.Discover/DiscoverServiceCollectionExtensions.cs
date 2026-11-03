@@ -101,6 +101,7 @@ public static class DiscoverServiceCollectionExtensions
         // the import goes first: it saves the settings, which must not wipe the imported lists through the watcher
         services.AddHostedService<DiscoverImportService>();
         services.AddHostedService<DiscoverConfigWatcher>();
+        services.AddJellyboostArchiveArrFromDiscover(); // the archive talks to Radarr/Sonarr with these settings
         return services;
     }
 }

@@ -26,9 +26,19 @@ public static class ArchiveServiceCollectionExtensions
             Environment.GetEnvironmentVariable(ArchiveOptions.LtsRootVariable)));
         services.TryAddSingleton<ArchiveInventory>();
         services.TryAddSingleton<Jellyboost.Abstractions.IArchiveInventory>(sp => sp.GetRequiredService<ArchiveInventory>());
+        services.TryAddSingleton<FileReaderRegistry>();
+        services.TryAddSingleton<Jellyboost.Abstractions.IFileReaderRegistry>(sp => sp.GetRequiredService<FileReaderRegistry>());
+        services.TryAddSingleton<IArchiveDiskInfo, SystemArchiveDiskInfo>();
         services.TryAddSingleton<ArchivePreparationService>();
+        services.TryAddSingleton<ArchiveJobStore>();
+        services.TryAddSingleton<ArchiveRequestPlanner>();
+        services.TryAddSingleton<ArchiveMover>();
         services.TryAddSingleton<ArchiveService>();
+        services.TryAddSingleton<ArchiveWorker>();
+        services.TryAddSingleton<ArchiveTriggers>();
         services.AddHostedService<ArchiveStartup>();
+        services.AddHostedService(sp => sp.GetRequiredService<ArchiveWorker>());
+        services.AddHostedService(sp => sp.GetRequiredService<ArchiveTriggers>());
         return services;
     }
 }

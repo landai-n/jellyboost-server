@@ -93,6 +93,7 @@ public class UserLibraryController : BaseJellyfinApiController
         }
 
         await RefreshItemOnDemandIfNeeded(item).ConfigureAwait(false);
+        Jellyboost.Abstractions.ArchiveGate.NotifyItemDetails(item.Id, user.Id); // JELLYBOOST: details opened, prewarm the archive disk if the item is on LTS
 
         var dtoOptions = new DtoOptions().AddClientFields(User);
 

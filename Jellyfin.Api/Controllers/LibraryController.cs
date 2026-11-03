@@ -111,7 +111,7 @@ public class LibraryController : BaseJellyfinApiController
         }
 
         var path = Jellyboost.Abstractions.ArchiveGate.ResolveServingPath(item.Id, item.Path); // JELLYBOOST: the file that is served now
-        return PhysicalFile(path, MimeTypes.GetMimeType(path), true);
+        return Jellyboost.Abstractions.ArchiveGate.TrackReader(PhysicalFile(path, MimeTypes.GetMimeType(path), true), path, Jellyboost.Abstractions.ArchiveReaderKind.Download); // JELLYBOOST: the file counts as read while the response is written
     }
 
     /// <summary>
@@ -713,7 +713,7 @@ public class LibraryController : BaseJellyfinApiController
             }
         }
 
-        return PhysicalFile(filePath, MimeTypes.GetMimeType(filePath), filename, true);
+        return Jellyboost.Abstractions.ArchiveGate.TrackReader(PhysicalFile(filePath, MimeTypes.GetMimeType(filePath), filename, true), filePath, Jellyboost.Abstractions.ArchiveReaderKind.Download); // JELLYBOOST: the file counts as read while the response is written
     }
 
     /// <summary>

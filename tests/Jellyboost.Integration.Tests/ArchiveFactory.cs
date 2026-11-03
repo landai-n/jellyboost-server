@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using Jellyboost.Archive;
+using Jellyboost.Archive.Arr;
 using Jellyfin.Server.Integration.Tests;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.IO;
@@ -17,6 +18,7 @@ public sealed class AccessLog
 
     private readonly ConcurrentQueue<string> _hits = new();
     private readonly ConcurrentQueue<string> _encoderCalls = new();
+    private readonly ConcurrentQueue<string> _probed = new();
     private int _probes;
 
     public AccessLog(string ltsRoot)
@@ -33,12 +35,16 @@ public sealed class AccessLog
     public int Probes => Volatile.Read(ref _probes);
 
     /// <summary>Gets the IMediaEncoder methods called since the last reset (property getters excluded).</summary>
+    /// <summary>Gets the paths ffprobe was asked about since the last reset.</summary>
+    public IReadOnlyList<string> ProbedPaths => _probed.ToArray();
+
     public IReadOnlyList<string> EncoderCalls => _encoderCalls.ToArray();
 
     public void Reset()
     {
         _hits.Clear();
         _encoderCalls.Clear();
+        _probed.Clear();
         Interlocked.Exchange(ref _probes, 0);
     }
 
@@ -47,6 +53,10 @@ public sealed class AccessLog
         if (method.Name == nameof(IMediaEncoder.GetMediaInfo))
         {
             Interlocked.Increment(ref _probes);
+            if (args is { Length: > 0 } && args[0] is MediaBrowser.Controller.MediaEncoding.MediaInfoRequest request)
+            {
+                _probed.Enqueue(request.MediaSource?.Path ?? "?");
+            }
         }
 
         if (interfaceName == nameof(IMediaEncoder) && !method.Name.StartsWith("get_", StringComparison.Ordinal))
@@ -144,6 +154,15 @@ public class ArchiveFactory : JellyfinApplicationFactory
         Log = new AccessLog(Lts);
     }
 
+    /// <summary>Gets the options the archive runs with in tests: no free-space margins, quick retries, a small copy buffer.</summary>
+    public ArchiveOptions Options { get; private set; } = null!;
+
+    /// <summary>Gets the disk info the mover asks; tests set <see cref="TestDiskInfo.FreeBytes"/> to simulate a full volume.</summary>
+    public TestDiskInfo Disk { get; } = new();
+
+    /// <summary>Gets the stub that stands in for Sonarr/Radarr.</summary>
+    public StubArrClient Arr { get; } = new();
+
     public string Root { get; }
 
     public string Sts { get; }
@@ -162,10 +181,26 @@ public class ArchiveFactory : JellyfinApplicationFactory
         base.ConfigureWebHost(builder);
         builder.ConfigureServices(services =>
         {
+            Options = new ArchiveOptions
+            {
+                LtsRoot = _enabled ? Lts : null,
+                StsFreeSpaceMarginBytes = 0,
+                LtsFreeSpaceMarginBytes = 0,
+                CopyBufferBytes = 64 * 1024,
+                ThrottleWhileStreamingBytesPerSecond = 0,
+                RetryBackoff = TimeSpan.FromMilliseconds(100),
+                DeferralDelay = TimeSpan.FromMinutes(10),
+                TickInterval = TimeSpan.FromMilliseconds(100),
+                ArrRetryInterval = TimeSpan.FromMilliseconds(100),
+                PrewarmBytes = 0, // tests that exercise the prewarm switch it on; the scan tests assert LTS is untouched
+            };
             if (_enabled)
             {
-                services.AddSingleton(new ArchiveOptions { LtsRoot = Lts });
+                services.AddSingleton(Options);
             }
+
+            services.AddSingleton<IArchiveDiskInfo>(Disk);
+            services.AddSingleton<IArrArchiveClient>(Arr);
 
             Decorate<IFileSystem>(services);
             Decorate<IMediaEncoder>(services);
@@ -183,5 +218,104 @@ public class ArchiveFactory : JellyfinApplicationFactory
                 : original.ImplementationInstance ?? ActivatorUtilities.CreateInstance(sp, original.ImplementationType!);
             return RecordingProxy.Wrap((T)inner, Log);
         });
+    }
+}
+
+/// <summary>Disk info with per-volume overrides, so a test can fill STS or LTS.</summary>
+public sealed class TestDiskInfo : IArchiveDiskInfo
+{
+    private readonly SystemArchiveDiskInfo _real = new();
+
+    /// <summary>Gets or sets the free space reported for paths under <see cref="Prefix"/> (null = the real value).</summary>
+    public long? FreeBytes { get; set; }
+
+    /// <summary>Gets or sets the path prefix the override applies to.</summary>
+    public string? Prefix { get; set; }
+
+    public long GetFreeBytes(string path)
+        => FreeBytes is { } f && Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? f : _real.GetFreeBytes(path);
+
+    public long GetTotalBytes(string path) => _real.GetTotalBytes(path);
+}
+
+/// <summary>A scriptable stand-in for the Sonarr/Radarr client: records calls, can be switched "down".</summary>
+public sealed class StubArrClient : IArrArchiveClient
+{
+    private readonly object _gate = new();
+    private readonly List<string> _calls = new();
+
+    /// <summary>Gets or sets a value indicating whether the arr is unreachable (every call is skipped).</summary>
+    public bool Down { get; set; }
+
+    public IReadOnlyList<string> Calls
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _calls.ToArray();
+            }
+        }
+    }
+
+    public IReadOnlyList<ArrTarget> SnapshotTargets { get; private set; } = [];
+
+    /// <summary>Gets or sets a callback run when the client is asked for a snapshot.</summary>
+    public Action? OnSnapshot { get; set; }
+
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            _calls.Clear();
+        }
+
+        SnapshotTargets = [];
+        Down = false;
+    }
+
+    public Task<ArrSnapshot> SnapshotAsync(ArrTarget target, CancellationToken ct = default)
+    {
+        Record("snapshot");
+        OnSnapshot?.Invoke();
+        SnapshotTargets = [.. SnapshotTargets, target];
+        if (Down)
+        {
+            return Task.FromResult(new ArrSnapshot { Captured = false, SkipReason = ArrSkipReason.Unreachable, CreatedAt = DateTimeOffset.UtcNow, Target = target });
+        }
+
+        return Task.FromResult(new ArrSnapshot
+        {
+            Captured = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+            Target = target,
+            Movie = target.Service == ArrServiceKind.Radarr ? new ArrMovieSnapshot(7, target.TmdbId, target.ImdbId, "Stub", true, 1, "/movies/Stub", null) : null,
+        });
+    }
+
+    public Task<ArrOperationResult> UnmonitorAsync(ArrSnapshot snapshot, CancellationToken ct = default)
+    {
+        Record("unmonitor");
+        return Task.FromResult(Down
+            ? new ArrOperationResult(ArrOutcome.Skipped, ArrSkipReason.Unreachable, "down", false, null, [], snapshot)
+            : new ArrOperationResult(ArrOutcome.Done, null, null, false, null, [], snapshot with { Unmonitored = true }));
+    }
+
+    public Task<ArrOperationResult> RestoreAsync(ArrSnapshot snapshot, CancellationToken ct = default)
+    {
+        Record("restore");
+        return Task.FromResult(Down
+            ? new ArrOperationResult(ArrOutcome.Skipped, ArrSkipReason.Unreachable, "down", false, null, [], snapshot)
+            : new ArrOperationResult(ArrOutcome.Done, null, null, true, true, [], snapshot with { Unmonitored = false }));
+    }
+
+    public Task<ArrResolvedPath?> ResolveAsync(string jellyfinPath, CancellationToken ct = default) => Task.FromResult<ArrResolvedPath?>(null);
+
+    private void Record(string call)
+    {
+        lock (_gate)
+        {
+            _calls.Add(call);
+        }
     }
 }

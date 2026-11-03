@@ -319,6 +319,35 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
         }
     }
 
+    /// <summary>Changes fields of a row (arr snapshot, sizes) without changing its state, in the DB and in memory.</summary>
+    /// <param name="fileId">The file id.</param>
+    /// <param name="mutate">The change; the tier must not be changed here, use <see cref="TryTransitionAsync"/>.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>False when the file is unknown.</returns>
+    public async Task<bool> MutateAsync(Guid fileId, Action<StorageTier> mutate, CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!_byFile.TryGetValue(fileId, out var e))
+            {
+                return false;
+            }
+
+            var row = e.Row.Clone();
+            var tier = row.Tier;
+            mutate(row);
+            row.Tier = tier;
+            await SaveAsync(row, cancellationToken).ConfigureAwait(false);
+            Index(row);
+            return true;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     /// <summary>Records that a file on LTS must be deleted; the mover runs the deletes when the disk is awake.</summary>
     /// <param name="ltsPath">The LTS path.</param>
     /// <param name="reason">Why (<c>replaced</c>, <c>drained</c>...).</param>

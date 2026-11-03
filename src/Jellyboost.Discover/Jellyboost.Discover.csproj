@@ -22,6 +22,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\MediaBrowser.Controller\MediaBrowser.Controller.csproj" />
     <ProjectReference Include="..\Jellyboost.Data\Jellyboost.Data.csproj" />
+    <!-- the archive's arr client is fed with Discover's Radarr/Sonarr settings (ArchiveArrAdapter) -->
+    <ProjectReference Include="..\Jellyboost.Archive\Jellyboost.Archive.csproj" />
   </ItemGroup>
 
 </Project>

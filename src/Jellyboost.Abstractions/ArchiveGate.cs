@@ -9,8 +9,87 @@ namespace Jellyboost.Abstractions;
 /// </summary>
 public static class ArchiveGate
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, IDisposable> Owned = new();
+
     /// <summary>Gets or sets the inventory answering the hooks. Never null.</summary>
     public static IArchiveInventory Current { get; set; } = NullArchiveInventory.Instance;
+
+    /// <summary>Gets or sets the registry of readers. Never null.</summary>
+    public static IFileReaderRegistry Readers { get; set; } = NullFileReaderRegistry.Instance;
+
+    /// <summary>Gets or sets the activity listener (prewarm). Null while the archive is off.</summary>
+    public static IArchiveActivity? Activity { get; set; }
+
+    /// <summary>
+    /// Makes a file result count as a reader of <paramref name="path"/> for the time the response is written. A no-op while
+    /// archiving is off.
+    /// </summary>
+    /// <param name="result">The result.</param>
+    /// <param name="path">The file it serves.</param>
+    /// <param name="kind">The kind of reader.</param>
+    /// <returns>The result to return from the action.</returns>
+    public static Microsoft.AspNetCore.Mvc.ActionResult TrackReader(Microsoft.AspNetCore.Mvc.ActionResult result, string path, ArchiveReaderKind kind = ArchiveReaderKind.Stream)
+        => Current.IsEnabled && !string.IsNullOrEmpty(path) ? new ArchiveReaderResult(result, path, kind) : result;
+
+    /// <summary>Registers a long-lived reader (a transcode job) owned by <paramref name="owner"/>, until <see cref="ReleaseOwner"/>.</summary>
+    /// <param name="owner">The object whose life the reader follows.</param>
+    /// <param name="path">The file read.</param>
+    /// <param name="kind">The kind of reader.</param>
+    public static void TrackOwner(object owner, string? path, ArchiveReaderKind kind = ArchiveReaderKind.Transcode)
+    {
+        if (!Current.IsEnabled || string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        var scope = Readers.Acquire(path, kind);
+        lock (Owned)
+        {
+            if (Owned.TryGetValue(owner, out var previous))
+            {
+                previous.Dispose();
+                Owned.Remove(owner);
+            }
+
+            Owned.Add(owner, scope);
+        }
+    }
+
+    /// <summary>Ends the reader registered for <paramref name="owner"/>; safe to call twice.</summary>
+    /// <param name="owner">The owner.</param>
+    public static void ReleaseOwner(object owner)
+    {
+        IDisposable? scope;
+        lock (Owned)
+        {
+            if (!Owned.TryGetValue(owner, out scope))
+            {
+                return;
+            }
+
+            Owned.Remove(owner);
+        }
+
+        scope.Dispose();
+    }
+
+    /// <summary>Tells the archive an item's details were requested (prewarm). Never throws.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="userId">The user.</param>
+    public static void NotifyItemDetails(Guid itemId, Guid userId)
+    {
+        try
+        {
+            if (Current.IsEnabled)
+            {
+                Activity?.OnItemDetails(itemId, userId);
+            }
+        }
+        catch (Exception)
+        {
+            // prewarm is best effort and must never fail a details request
+        }
+    }
 
     /// <summary>Gets a value indicating whether the path is on LTS.</summary>
     /// <param name="path">The path.</param>

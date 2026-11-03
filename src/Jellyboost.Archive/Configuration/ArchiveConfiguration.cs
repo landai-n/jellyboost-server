@@ -26,4 +26,13 @@ public class JellyboostArchiveConfiguration
 
     /// <summary>Gets or sets the free space in GB to keep on STS when restoring (used by the mover).</summary>
     public int StsFreeSpaceMarginGB { get; set; } = 20;
+
+    /// <summary>Gets or sets the hour (local time) at which the daily window for deferred LTS deletes opens; -1 = no window (deletes run only while LTS is already awake).</summary>
+    public int LtsDeleteWindowStartHour { get; set; } = -1;
+
+    /// <summary>Gets or sets the hour (local time) at which that window closes.</summary>
+    public int LtsDeleteWindowEndHour { get; set; } = -1;
+
+    /// <summary>Gets or sets how many MB a prewarm reads from an archived file to spin its disk up.</summary>
+    public int PrewarmMB { get; set; } = 4;
 }

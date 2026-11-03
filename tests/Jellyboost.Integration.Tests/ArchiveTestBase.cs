@@ -244,8 +244,9 @@ public abstract class ArchiveTestBase
 
         public void AssertUntouched()
         {
-            Changes = _before.Count(kv => (Directory.Exists(kv.Key) ? Directory.GetLastAccessTimeUtc(kv.Key) : File.GetLastAccessTimeUtc(kv.Key)) != kv.Value);
-            Assert.Equal(0, Changes);
+            var changed = _before.Where(kv => (Directory.Exists(kv.Key) ? Directory.GetLastAccessTimeUtc(kv.Key) : File.GetLastAccessTimeUtc(kv.Key)) != kv.Value).Select(kv => kv.Key).ToList();
+            Changes = changed.Count;
+            Assert.True(Changes == 0, "atime changed: " + string.Join(", ", changed));
         }
 
         public void Dispose()

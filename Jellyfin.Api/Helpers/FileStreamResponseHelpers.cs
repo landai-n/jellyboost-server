@@ -106,7 +106,7 @@ public static class FileStreamResponseHelpers
         string path,
         string contentType)
     {
-        return new PhysicalFileResult(path, contentType) { EnableRangeProcessing = true };
+        return Jellyboost.Abstractions.ArchiveGate.TrackReader(new PhysicalFileResult(path, contentType) { EnableRangeProcessing = true }, path); // JELLYBOOST: the file counts as read while the response is written
     }
 
     /// <summary>

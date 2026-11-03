@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
-  <!-- Compiles src/Jellyboost.Archive/Arr/** directly (it only needs BCL + Microsoft.Extensions), so the tests run
-       independently of the rest of Jellyboost.Archive and the database projects. -->
+  <!-- Tests the arr client of src/Jellyboost.Archive (Arr/**). -->
   <PropertyGroup>
     <RootNamespace>Jellyboost.Archive.Arr.Tests</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -24,7 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\src\Jellyboost.Archive\Arr\**\*.cs" LinkBase="Arr" />
+    <ProjectReference Include="..\..\src\Jellyboost.Archive\Jellyboost.Archive.csproj" />
   </ItemGroup>
 
 </Project>

@@ -10,14 +10,17 @@ namespace Jellyboost.Archive;
 public sealed class ArchiveStartup : IHostedService
 {
     private readonly ArchiveInventory _inventory;
+    private readonly FileReaderRegistry _readers;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ArchiveStartup"/> class.
     /// </summary>
     /// <param name="inventory">The inventory.</param>
-    public ArchiveStartup(ArchiveInventory inventory)
+    /// <param name="readers">The reader registry.</param>
+    public ArchiveStartup(ArchiveInventory inventory, FileReaderRegistry readers)
     {
         _inventory = inventory;
+        _readers = readers;
     }
 
     /// <inheritdoc />
@@ -29,6 +32,7 @@ public sealed class ArchiveStartup : IHostedService
         }
 
         await _inventory.LoadAsync(cancellationToken).ConfigureAwait(false);
+        ArchiveGate.Readers = _readers;
         ArchiveGate.Current = _inventory;
     }
 
@@ -38,6 +42,11 @@ public sealed class ArchiveStartup : IHostedService
         if (ReferenceEquals(ArchiveGate.Current, _inventory))
         {
             ArchiveGate.Current = NullArchiveInventory.Instance;
+        }
+
+        if (ReferenceEquals(ArchiveGate.Readers, _readers))
+        {
+            ArchiveGate.Readers = NullFileReaderRegistry.Instance;
         }
 
         return Task.CompletedTask;

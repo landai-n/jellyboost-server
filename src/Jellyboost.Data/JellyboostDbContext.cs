@@ -55,6 +55,9 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets the pending deletions of files on LTS, run by the mover when the disk is awake.</summary>
     public DbSet<LtsDeleteRequest> LtsDeleteRequests => Set<LtsDeleteRequest>();
 
+    /// <summary>Gets the archive jobs: persistent moves of one media file between STS and LTS.</summary>
+    public DbSet<ArchiveJob> ArchiveJobs => Set<ArchiveJob>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

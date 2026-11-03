@@ -237,6 +237,8 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
     {
         var lib = await AddLibraryAsync("movies-repl", CollectionTypeOptions.movies, "Movie");
         var client = await ClientAsync();
+        var mover = _f.Services.GetRequiredService<ArchiveMover>();
+        mover.DeferredDeletesPaused = true; // the archive just wrote LTS (and earlier tests read it), so the disk counts as awake: this test observes the queue
         var userId = await UserIdAsync(client);
         var file = Fake(Path.Combine(lib, "Replace Me (2018)", "Replace Me (2018).mkv"), 4000);
         await ScanAsync();
@@ -263,11 +265,20 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
         var request = Assert.Single(deletes, d => d.LtsPath == row.LtsPath);
         Assert.Equal("replaced", request.Reason);
         Assert.Equal(row.FileId, request.FileId);
-        Assert.True(File.Exists(row.LtsPath)); // only recorded: the mover deletes it when the disk is awake
+        await Task.Delay(400); // the mover's maintenance loop has had its chances: the delete is only recorded until the disk is awake and it runs
+        Assert.True(File.Exists(row.LtsPath));
+        Assert.Single(await Inventory.GetPendingLtsDeletesAsync(CancellationToken.None), d => d.LtsPath == row.LtsPath);
         Assert.True((await GetAsync(client, $"Users/{userId}/Items/{movie.Id}")).Contains("\"Played\":true", StringComparison.Ordinal));
 
         using var stream = await client.GetAsync($"Videos/{movie.Id}/stream?static=true&mediaSourceId={movie.Id:N}");
         Assert.Equal(replacement, await stream.Content.ReadAsByteArrayAsync());
+
+        // the disk wakes up (somebody plays an archived file): the queued delete runs
+        mover.DeferredDeletesPaused = false;
+        _f.Services.GetRequiredService<FileReaderRegistry>().NoteLtsActivity();
+        await _f.Services.GetRequiredService<ArchiveWorker>().MaintenanceAsync(CancellationToken.None);
+        Assert.False(File.Exists(row.LtsPath));
+        Assert.DoesNotContain(await Inventory.GetPendingLtsDeletesAsync(CancellationToken.None), d => d.LtsPath == row.LtsPath);
     }
 
     [Fact]

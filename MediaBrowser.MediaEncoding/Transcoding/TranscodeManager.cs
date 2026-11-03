@@ -234,6 +234,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         }
 
         job.Stop();
+        Jellyboost.Abstractions.ArchiveGate.ReleaseOwner(job); // JELLYBOOST: the input file is free
 
         if (delete(job.Path!))
         {
@@ -601,6 +602,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             };
 
             _activeTranscodingJobs.Add(job);
+            Jellyboost.Abstractions.ArchiveGate.TrackOwner(job, state.MediaSource?.Path); // JELLYBOOST: ffmpeg holds the input file until the job ends
 
             ReportTranscodingProgress(job, state, null, null, null, null, null);
 
@@ -628,6 +630,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             if (job is not null)
             {
                 _activeTranscodingJobs.Remove(job);
+                Jellyboost.Abstractions.ArchiveGate.ReleaseOwner(job); // JELLYBOOST: the input file is free
             }
         }
 
@@ -641,6 +644,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     {
         job.HasExited = true;
         job.ExitCode = process.ExitCode;
+        Jellyboost.Abstractions.ArchiveGate.ReleaseOwner(job); // JELLYBOOST: the input file is free
 
         ReportTranscodingProgress(job, state, null, null, null, null, null);
 
