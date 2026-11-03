@@ -1,0 +1,70 @@
+using System;
+using Jellyboost.Data.Entities;
+using Jellyboost.Data.Entities.Discover;
+using Microsoft.EntityFrameworkCore;
+
+namespace Jellyboost.Data;
+
+/// <summary>
+/// The Jellyboost database (<c>jellyboost.db</c>), kept apart from Jellyfin's own <c>jellyfin.db</c>.
+/// Each Jellyboost feature adds its entities under <c>Entities/&lt;Feature&gt;</c> and an
+/// <see cref="IEntityTypeConfiguration{TEntity}"/> under <c>ModelConfiguration</c>; configurations are picked up
+/// automatically, so extending the schema never touches this class beyond a new <see cref="DbSet{TEntity}"/>.
+/// </summary>
+public class JellyboostDbContext : DbContext
+{
+    /// <summary>
+    /// Initializes a new instance of the <see cref="JellyboostDbContext"/> class.
+    /// </summary>
+    /// <param name="options">The context options.</param>
+    public JellyboostDbContext(DbContextOptions<JellyboostDbContext> options)
+        : base(options)
+    {
+    }
+
+    /// <summary>Gets the one-time imports that have been done.</summary>
+    public DbSet<ImportMarker> ImportMarkers => Set<ImportMarker>();
+
+    /// <summary>Gets the Netflix title to TMDB id matches.</summary>
+    public DbSet<DiscoverTitleMapEntry> DiscoverTitleMap => Set<DiscoverTitleMapEntry>();
+
+    /// <summary>Gets the header of the last Netflix Top 10 snapshot (at most one row).</summary>
+    public DbSet<DiscoverTop10> DiscoverTop10 => Set<DiscoverTop10>();
+
+    /// <summary>Gets the entries of the last Netflix Top 10 snapshot.</summary>
+    public DbSet<DiscoverTop10Entry> DiscoverTop10Entries => Set<DiscoverTop10Entry>();
+
+    /// <summary>Gets who requested what through Discover.</summary>
+    public DbSet<DiscoverRequest> DiscoverRequests => Set<DiscoverRequest>();
+
+    /// <summary>Gets the catalogue snapshot run state (at most one row).</summary>
+    public DbSet<DiscoverCatalogState> DiscoverCatalogState => Set<DiscoverCatalogState>();
+
+    /// <summary>Gets the date of the baseline snapshot of each catalogue.</summary>
+    public DbSet<DiscoverCatalogBaseline> DiscoverCatalogBaselines => Set<DiscoverCatalogBaseline>();
+
+    /// <summary>Gets the first-seen date of each title of each catalogue.</summary>
+    public DbSet<DiscoverCatalogSeen> DiscoverCatalogSeen => Set<DiscoverCatalogSeen>();
+
+    /// <summary>Gets each user's last "Recommended for you" lists.</summary>
+    public DbSet<DiscoverForYou> DiscoverForYou => Set<DiscoverForYou>();
+
+    /// <inheritdoc />
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(JellyboostDbContext).Assembly);
+        base.OnModelCreating(modelBuilder);
+    }
+
+    /// <inheritdoc />
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(configurationBuilder);
+
+        // SQLite keeps no DateTime kind: always store and read UTC
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<NullableUtcDateTimeConverter>();
+        base.ConfigureConventions(configurationBuilder);
+    }
+}

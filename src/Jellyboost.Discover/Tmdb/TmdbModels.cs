@@ -1,0 +1,100 @@
+using System.Text.Json.Serialization;
+
+namespace Jellyboost.Discover.Tmdb;
+
+// Only the fields Discover uses; TMDB returns many more.
+
+/// <summary>A movie or series in a TMDB list (discover, search).</summary>
+public class TmdbResult
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    /// <summary>Only in multi search results: "movie", "tv" or "person".</summary>
+    [JsonPropertyName("media_type")] public string? MediaType { get; set; }
+    [JsonPropertyName("title")] public string? Title { get; set; }
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    [JsonPropertyName("original_title")] public string? OriginalTitle { get; set; }
+    [JsonPropertyName("original_name")] public string? OriginalName { get; set; }
+    [JsonPropertyName("release_date")] public string? ReleaseDate { get; set; }
+    [JsonPropertyName("first_air_date")] public string? FirstAirDate { get; set; }
+    [JsonPropertyName("poster_path")] public string? PosterPath { get; set; }
+    [JsonPropertyName("backdrop_path")] public string? BackdropPath { get; set; }
+    [JsonPropertyName("overview")] public string? Overview { get; set; }
+    [JsonPropertyName("popularity")] public double Popularity { get; set; }
+    [JsonPropertyName("vote_average")] public double VoteAverage { get; set; }
+
+    [JsonIgnore] public string DisplayTitle => Title ?? Name ?? OriginalTitle ?? OriginalName ?? string.Empty;
+    [JsonIgnore] public string? Date => string.IsNullOrEmpty(ReleaseDate) ? FirstAirDate : ReleaseDate;
+}
+
+public class TmdbPage
+{
+    [JsonPropertyName("page")] public int Page { get; set; }
+    [JsonPropertyName("total_pages")] public int TotalPages { get; set; }
+    [JsonPropertyName("total_results")] public int TotalResults { get; set; }
+    [JsonPropertyName("results")] public List<TmdbResult> Results { get; set; } = new();
+}
+
+public class TmdbGenre
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    [JsonPropertyName("name")] public string? Name { get; set; }
+}
+
+public class TmdbGenreList
+{
+    [JsonPropertyName("genres")] public List<TmdbGenre> Genres { get; set; } = new();
+}
+
+public class TmdbProvider
+{
+    [JsonPropertyName("provider_id")] public int Id { get; set; }
+    [JsonPropertyName("provider_name")] public string? Name { get; set; }
+    [JsonPropertyName("logo_path")] public string? LogoPath { get; set; }
+}
+
+public class TmdbProviderList
+{
+    [JsonPropertyName("results")] public List<TmdbProvider> Results { get; set; } = new();
+}
+
+public class TmdbRegionProviders
+{
+    [JsonPropertyName("flatrate")] public List<TmdbProvider>? Flatrate { get; set; }
+}
+
+public class TmdbWatchProviders
+{
+    /// <summary>Keyed by ISO 3166-1 country ("FR").</summary>
+    [JsonPropertyName("results")] public Dictionary<string, TmdbRegionProviders>? Results { get; set; }
+}
+
+public class TmdbSeason
+{
+    [JsonPropertyName("season_number")] public int SeasonNumber { get; set; }
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    [JsonPropertyName("episode_count")] public int EpisodeCount { get; set; }
+    [JsonPropertyName("air_date")] public string? AirDate { get; set; }
+}
+
+public class TmdbExternalIds
+{
+    [JsonPropertyName("tvdb_id")] public int? TvdbId { get; set; }
+}
+
+/// <summary>/movie/{id} and /tv/{id} with watch/providers and external_ids appended, merged.</summary>
+public class TmdbDetails : TmdbResult
+{
+    [JsonPropertyName("genres")] public List<TmdbGenre>? Genres { get; set; }
+    [JsonPropertyName("runtime")] public int? Runtime { get; set; }
+    [JsonPropertyName("episode_run_time")] public List<int>? EpisodeRunTime { get; set; }
+    [JsonPropertyName("tagline")] public string? Tagline { get; set; }
+    [JsonPropertyName("seasons")] public List<TmdbSeason>? Seasons { get; set; }
+    [JsonPropertyName("watch/providers")] public TmdbWatchProviders? WatchProviders { get; set; }
+    [JsonPropertyName("external_ids")] public TmdbExternalIds? ExternalIds { get; set; }
+
+    /// <summary>Subscription services of a region.</summary>
+    public List<TmdbProvider> Flatrate(string region)
+        => WatchProviders?.Results?
+            .FirstOrDefault(kv => string.Equals(kv.Key, region, StringComparison.OrdinalIgnoreCase)).Value?
+            .Flatrate ?? new();
+}

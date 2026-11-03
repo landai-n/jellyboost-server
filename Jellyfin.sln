@@ -98,6 +98,15 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyfin.Database.Implement
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyfin.CodeAnalysis", "src\Jellyfin.CodeAnalysis\Jellyfin.CodeAnalysis.csproj", "{11643D0F-6761-4EF7-AB71-6F9F8DE00714}"
 EndProject
+# JELLYBOOST: Jellyboost-owned projects (src/Jellyboost.*, tests/Jellyboost.*)
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Data", "src\Jellyboost.Data\Jellyboost.Data.csproj", "{75AF33B6-22D4-4610-817B-0FD90A396909}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Discover", "src\Jellyboost.Discover\Jellyboost.Discover.csproj", "{620D149E-D1B3-441D-A11A-CB8D0235CE3C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Discover.Tests", "tests\Jellyboost.Discover.Tests\Jellyboost.Discover.Tests.csproj", "{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Integration.Tests", "tests\Jellyboost.Integration.Tests\Jellyboost.Integration.Tests.csproj", "{C51D614D-279D-4E35-AB5D-C220769A4778}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -264,6 +273,23 @@ Global
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714}.Release|Any CPU.Build.0 = Release|Any CPU
+		# JELLYBOOST: configurations of the Jellyboost projects
+		{75AF33B6-22D4-4610-817B-0FD90A396909}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{75AF33B6-22D4-4610-817B-0FD90A396909}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{75AF33B6-22D4-4610-817B-0FD90A396909}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{75AF33B6-22D4-4610-817B-0FD90A396909}.Release|Any CPU.Build.0 = Release|Any CPU
+		{620D149E-D1B3-441D-A11A-CB8D0235CE3C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{620D149E-D1B3-441D-A11A-CB8D0235CE3C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{620D149E-D1B3-441D-A11A-CB8D0235CE3C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{620D149E-D1B3-441D-A11A-CB8D0235CE3C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C51D614D-279D-4E35-AB5D-C220769A4778}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C51D614D-279D-4E35-AB5D-C220769A4778}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C51D614D-279D-4E35-AB5D-C220769A4778}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C51D614D-279D-4E35-AB5D-C220769A4778}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -296,6 +322,11 @@ Global
 		{A5590358-33CC-4B39-BDE7-DC62FEB03C76} = {4C54CE05-69C8-48FA-8785-39F7F6DB1CAD}
 		{8C9F9221-8415-496C-B1F5-E7756F03FA59} = {4C54CE05-69C8-48FA-8785-39F7F6DB1CAD}
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		# JELLYBOOST: solution folders of the Jellyboost projects
+		{75AF33B6-22D4-4610-817B-0FD90A396909} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		{620D149E-D1B3-441D-A11A-CB8D0235CE3C} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
+		{C51D614D-279D-4E35-AB5D-C220769A4778} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {3448830C-EBDC-426C-85CD-7BBB9651A7FE}

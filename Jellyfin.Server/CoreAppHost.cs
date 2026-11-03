@@ -15,6 +15,7 @@ using Jellyfin.Server.Implementations.Extensions;
 using Jellyfin.Server.Implementations.Security;
 using Jellyfin.Server.Implementations.Trickplay;
 using Jellyfin.Server.Implementations.Users;
+using Jellyboost.Discover; // JELLYBOOST: Discover registration
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.BaseItemManager;
@@ -108,6 +109,8 @@ namespace Jellyfin.Server
                 serviceCollection.AddSingleton(typeof(ILyricParser), type);
             }
 
+            serviceCollection.AddJellyboostDiscover(); // JELLYBOOST: Discover feeds, clients, state and live WebSocket (src/Jellyboost.Discover)
+
             base.RegisterServices(serviceCollection);
         }
 
@@ -125,6 +128,8 @@ namespace Jellyfin.Server
 
             // Jellyfin.LiveTv
             yield return typeof(LiveTvManager).Assembly;
+
+            yield return typeof(Jellyboost.Discover.DiscoverServiceCollectionExtensions).Assembly; // JELLYBOOST: Discover controller, scheduled tasks and settings
         }
     }
 }

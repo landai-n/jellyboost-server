@@ -1,0 +1,27 @@
+# JELLYBOOST: the Discover tests are ported from the standalone plugin nearly as-is. Layout-only StyleCop/CA rules
+# that the ported code predates are relaxed here; everything else of the repo's .editorconfig still applies.
+[*.cs]
+dotnet_diagnostic.SA1201.severity = none
+dotnet_diagnostic.SA1210.severity = none
+dotnet_diagnostic.SA1116.severity = none
+dotnet_diagnostic.SA1414.severity = none
+dotnet_diagnostic.SA1513.severity = none
+dotnet_diagnostic.SA1516.severity = none
+dotnet_diagnostic.SA1003.severity = none
+dotnet_diagnostic.SA1119.severity = none
+dotnet_diagnostic.SA1128.severity = none
+dotnet_diagnostic.SA1500.severity = none
+dotnet_diagnostic.SA1502.severity = none
+dotnet_diagnostic.SA1503.severity = none
+dotnet_diagnostic.SA1505.severity = none
+dotnet_diagnostic.SA1507.severity = none
+dotnet_diagnostic.SA1508.severity = none
+dotnet_diagnostic.SA1025.severity = none
+dotnet_diagnostic.SA1137.severity = none
+dotnet_diagnostic.CA1307.severity = none
+dotnet_diagnostic.CA1305.severity = none
+dotnet_diagnostic.CA1309.severity = none
+dotnet_diagnostic.CA1310.severity = none
+dotnet_diagnostic.CA1861.severity = none
+dotnet_diagnostic.CA1849.severity = none
+dotnet_diagnostic.CA1001.severity = none

@@ -46,5 +46,11 @@ namespace MediaBrowser.Model.Session
 
         // Shared
         KeepAlive,
+
+        // JELLYBOOST: appended after the upstream values so their numeric values never change.
+        // Jellyboost Discover live updates: subscribe with Start (data "initialDelayMs,intervalMs"), unsubscribe with Stop.
+        JellyboostDiscoverLive,
+        JellyboostDiscoverLiveStart,
+        JellyboostDiscoverLiveStop,
     }
 }
