@@ -1,0 +1,16 @@
+name: jb-e2e
+services:
+  jellyfin:
+    image: ${JB_IMAGE:-jellyfin/jellyfin:10.11.11}
+    container_name: jb-e2e-server
+    ports:
+      - "${JB_PORT:-8096}:8096"
+    environment:
+      JELLYFIN_LOG_DIR: /config/log
+    volumes:
+      - jb-e2e-config:/config
+      - jb-e2e-cache:/cache
+      - ./.cache/media:/media:ro
+volumes:
+  jb-e2e-config:
+  jb-e2e-cache:

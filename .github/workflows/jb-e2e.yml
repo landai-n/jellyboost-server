@@ -1,0 +1,55 @@
+name: Jellyboost E2E
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Server image to test (e.g. ghcr.io/landai-n/jellyboost-server:tag)
+        type: string
+        required: false
+        default: jellyfin/jellyfin:10.11.11
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Server image to test
+        type: string
+        required: false
+        default: jellyfin/jellyfin:10.11.11
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+      - name: Run e2e
+        env:
+          IMAGE: ${{ inputs.image }}
+          # Jellyboost-only checks (splashscreen, default theme) apply when the image is the fork's.
+          JB_FORK: ${{ contains(inputs.image, 'jellyboost') && '1' || '0' }}
+        run: ./e2e/run.sh --image "${IMAGE:-jellyfin/jellyfin:10.11.11}"
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jb-e2e-report
+          path: |
+            e2e/artifacts
+            e2e/tests/playwright-report
+          if-no-files-found: ignore
