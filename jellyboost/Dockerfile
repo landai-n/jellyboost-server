@@ -5,12 +5,14 @@
 # published self-contained (no separate .NET runtime in the final image) onto debian:trixie-slim.
 #
 # Build (from the server/ directory, with jellyboost-web checked out next to it):
-#   docker build -f jellyboost/Dockerfile --build-context web=../web \
-#       --build-arg JELLYFIN_VERSION=10.11.11 -t jellyboost-server:dev .
+#   docker buildx build --platform linux/amd64 -f jellyboost/Dockerfile --build-context web=../web \
+#       --build-arg JELLYFIN_VERSION=10.11.11 -t jellyboost-server:dev --load .
 #
 # The `web` build context is REQUIRED: it must point at the jellyboost-web source tree
 # (CI checks out landai-n/jellyboost-web at the ref pinned in jellyboost/web.ref).
-# Linux/amd64 only.
+# Linux/amd64 only: ALWAYS pass --platform linux/amd64 (the runtime stage follows the target platform and
+# installs amd64-only Intel .debs). The web and server build stages run on the builder's native platform
+# ($BUILDPLATFORM); the web output is platform-independent and the server is cross-published for linux-x64.
 
 ARG DOTNET_VERSION=9.0
 ARG NODEJS_VERSION=22
@@ -30,7 +32,7 @@ ARG NEO_LEGACY_VER=24.35.30872.36
 #
 # (a) Web client, from the additional build context "web"
 #
-FROM --platform=linux/amd64 node:${NODEJS_VERSION} AS web-build
+FROM --platform=$BUILDPLATFORM node:${NODEJS_VERSION} AS web-build
 ARG JELLYFIN_VERSION
 ENV JELLYFIN_VERSION=${JELLYFIN_VERSION}
 WORKDIR /src
@@ -42,7 +44,7 @@ RUN npm ci --no-audit --unsafe-perm \
 #
 # (b) Server
 #
-FROM --platform=linux/amd64 mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS server-build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS server-build
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
 WORKDIR /src
 COPY . .
@@ -57,7 +59,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
 #
 # (c) Runtime
 #
-FROM --platform=linux/amd64 debian:${OS_VERSION}-slim AS runtime
+FROM debian:${OS_VERSION}-slim AS runtime
 
 ARG OS_VERSION
 ARG FFMPEG_PACKAGE
