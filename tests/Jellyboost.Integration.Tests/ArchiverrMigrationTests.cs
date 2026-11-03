@@ -218,6 +218,9 @@ public sealed class ArchiverrMigrationTests : ArchiveTestBase, IClassFixture<Arc
         // movie (c): only the stub existed: the movie is created at its STS path, from the stub's metadata, images and user data
         var harryId = Library.GetNewItemId(Path.Combine(LiveMovies, Harry, Harry + ".mkv"), typeof(Movie));
         var harry = Assert.IsType<Movie>(Library.GetItemById(harryId));
+        await Task.Delay(1500); // a favorite copied from the stub must not start a restore job (the favorite policy ignores imports)
+        harry = Assert.IsType<Movie>(Library.GetItemById(harryId));
+        Assert.Equal(0, (await _f.Services.GetRequiredService<ArchiveJobStore>().ListAsync(null, 0, 50)).Total);
         Assert.Equal(Lts("movies", Harry, Harry + ".mkv"), harry.Path);
         Assert.Equal("Harry Potter and the Philosopher's Stone", harry.Name);
         Assert.Equal("671", harry.ProviderIds["Tmdb"]);
