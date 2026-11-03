@@ -1,13 +1,11 @@
 name: Jellyboost CI
 
 on:
+  # Only for the biweekly upstream sync (upstream-sync.yml): the sync/<tag> PR and the canary/<date> branches.
+  # Releases and one-off checks: run it by hand (workflow_dispatch), on a tag ref to publish that image version.
   push:
     branches:
-      - main
-      - "sync/**"
       - "canary/**"
-    tags:
-      - "v*-jb.*"
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +25,7 @@ env:
 jobs:
   test:
     name: Build and test
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -53,6 +52,7 @@ jobs:
 
   api-compat:
     name: API compatibility with upstream
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout HEAD
@@ -109,6 +109,7 @@ jobs:
 
   abi-compat:
     name: Plugin ABI compatibility with upstream
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout HEAD
