@@ -23,5 +23,13 @@ export default defineConfig({
         launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] },
       },
     },
+    {
+      // Jellyboost Discover (fork only: every test skips unless JB_FORK=1); needs the stub from docker-compose.yml
+      name: 'discover',
+      testMatch: /discover\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+      },
+    },
   ],
 });

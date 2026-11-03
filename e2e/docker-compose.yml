@@ -11,6 +11,15 @@ services:
       - jb-e2e-config:/config
       - jb-e2e-cache:/cache
       - ./.cache/media:/media:ro
+  # TMDB + Radarr + Sonarr stand-in for the Discover tests (reached as http://stub:8080 from the server)
+  stub:
+    image: node:22-alpine
+    container_name: jb-e2e-stub
+    command: ["node", "/stub/server.mjs"]
+    ports:
+      - "${JB_STUB_PORT:-8097}:8080"
+    volumes:
+      - ./stub:/stub:ro
 volumes:
   jb-e2e-config:
   jb-e2e-cache:
