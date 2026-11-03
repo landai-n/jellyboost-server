@@ -85,7 +85,6 @@ public sealed partial class ArchiverrMigrationService
     {
         DatabasePath = _archiveOptions.ArchiverrDatabasePath ?? string.Empty,
         StubRoots = [.. _archiveOptions.ArchiverrStubRoots],
-        StartupDelay = _archiveOptions.ArchiverrStartupDelay,
     };
 
     /// <summary>Gets a value indicating whether a real run was recorded in <c>ImportMarkers</c>.</summary>

@@ -5,75 +5,19 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
 namespace Jellyboost.Archive.Migration;
 
 /// <summary>Registration of the Archiverr migration.</summary>
 public static class ArchiverrMigrationServiceCollectionExtensions
 {
-    /// <summary>Registers the migration service and its startup step.</summary>
+    /// <summary>Registers the migration service; it runs only when an administrator asks (the Archive page or the endpoint).</summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The same collection.</returns>
     public static IServiceCollection AddArchiverrMigration(this IServiceCollection services)
     {
         services.TryAddSingleton<ArchiverrMigrationService>();
-        services.AddHostedService<ArchiverrMigrationStartup>();
         return services;
-    }
-}
-
-/// <summary>
-/// Runs the migration once, in the background, after the server has started (the library must be loaded). A failure is logged and
-/// never stops the server. Nothing happens without an LTS root, an Archiverr database path, or when the marker row exists.
-/// </summary>
-public sealed class ArchiverrMigrationStartup : BackgroundService
-{
-    private readonly ArchiverrMigrationService _migration;
-    private readonly IHostApplicationLifetime _lifetime;
-    private readonly ILogger<ArchiverrMigrationStartup> _logger;
-
-    /// <summary>Initializes a new instance of the <see cref="ArchiverrMigrationStartup"/> class.</summary>
-    /// <param name="migration">The migration.</param>
-    /// <param name="lifetime">The application lifetime.</param>
-    /// <param name="logger">The logger.</param>
-    public ArchiverrMigrationStartup(ArchiverrMigrationService migration, IHostApplicationLifetime lifetime, ILogger<ArchiverrMigrationStartup> logger)
-    {
-        _migration = migration;
-        _lifetime = lifetime;
-        _logger = logger;
-    }
-
-    /// <inheritdoc />
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            var options = _migration.ConfiguredOptions();
-            if (string.IsNullOrWhiteSpace(options.DatabasePath))
-            {
-                return; // not configured: the common case, no log noise
-            }
-
-            var started = new TaskCompletionSource();
-            using (_lifetime.ApplicationStarted.Register(() => started.TrySetResult()))
-            {
-                await started.Task.WaitAsync(stoppingToken).ConfigureAwait(false);
-            }
-
-            await Task.Delay(options.StartupDelay, stoppingToken).ConfigureAwait(false);
-            await _migration.RunIfNeededAsync(options, stoppingToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-#pragma warning disable CA1031 // a migration problem must never keep the server from running
-        catch (Exception ex)
-#pragma warning restore CA1031
-        {
-            _logger.LogError(ex, "Archiverr migration failed");
-        }
     }
 }
 

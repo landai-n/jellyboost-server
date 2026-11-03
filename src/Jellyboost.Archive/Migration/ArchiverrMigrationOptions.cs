@@ -25,8 +25,4 @@ public sealed class ArchiverrMigrationOptions
     /// </summary>
     public bool ProbeMedia { get; set; } = true;
 
-    /// <summary>
-    /// Gets or sets the delay before the startup step looks at the library, so it does not compete with the server starting.
-    /// </summary>
-    public TimeSpan StartupDelay { get; set; } = TimeSpan.FromSeconds(30);
 }

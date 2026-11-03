@@ -90,7 +90,6 @@ public sealed class ArchiverrMigrationFactory : ArchiveFactory
             var registered = services.Last(d => d.ServiceType == typeof(MediaBrowser.Controller.MediaEncoding.IMediaEncoder));
             services.AddSingleton(sp => ProbeStubEncoder.Wrap((MediaBrowser.Controller.MediaEncoding.IMediaEncoder)registered.ImplementationFactory!(sp)));
             Options.ArchiverrDatabasePath = DbPath;
-            Options.ArchiverrStartupDelay = TimeSpan.FromHours(1); // the tests start the migration themselves
         });
     }
 }

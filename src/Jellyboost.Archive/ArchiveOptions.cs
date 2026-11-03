@@ -65,9 +65,6 @@ public sealed class ArchiveOptions
     /// <summary>Gets or sets the stub roots of Archiverr (empty = detect the library paths in an <c>archived</c> folder).</summary>
     public IReadOnlyList<string> ArchiverrStubRoots { get; set; } = [];
 
-    /// <summary>Gets or sets how long after the server started the Archiverr migration waits before it looks at the library.</summary>
-    public TimeSpan ArchiverrStartupDelay { get; set; } = TimeSpan.FromSeconds(30);
-
     /// <summary>Gets a value indicating whether the archive is configured.</summary>
     public bool Enabled => !string.IsNullOrWhiteSpace(LtsRoot);
 
