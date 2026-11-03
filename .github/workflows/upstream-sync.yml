@@ -1,0 +1,232 @@
+# JELLYBOOST: Jellyboost-owned workflow. Same logic in jellyboost-server and jellyboost-web; only the
+# "repo-specific" env block and the toolchain step differ. Logic lives in scripts/jellyboost/upstream-sync.sh.
+#
+# Required secrets:  JB_SYNC_TOKEN (PAT / GitHub App token: contents, pull-requests, issues, workflows write;
+#                    actions read), ANTHROPIC_API_KEY.
+# Why a PAT: pushes/PRs made with GITHUB_TOKEN do not trigger CI, and GITHUB_TOKEN cannot push commits that
+# touch .github/workflows (upstream merges do).
+name: Upstream sync
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday; odd ISO weeks exit early in the gate job => effectively every 2 weeks
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Upstream tag to merge instead of the newest stable one (implies force)"
+        required: false
+        type: string
+      force:
+        description: "Ignore ISO-week parity"
+        required: false
+        default: false
+        type: boolean
+      release:
+        description: "Run the release sync job"
+        required: false
+        default: true
+        type: boolean
+      canary:
+        description: "Run the canary (upstream master) job"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "Dry run: print what would happen, push nothing"
+        required: false
+        default: false
+        type: boolean
+  workflow_run:
+    workflows: ["Jellyboost CI"] # must equal `name:` of jb-ci.yml
+    types: [completed]
+
+permissions: {}
+
+env:
+  # ---- repo-specific (server) ----
+  UPSTREAM_URL: https://github.com/jellyfin/jellyfin.git
+  JB_BUILD_CMD: dotnet build Jellyfin.sln -c Release
+  JB_TEST_CMD: dotnet test Jellyfin.sln -c Release --no-build
+  JB_ALLOWED_TOOLS: "Edit,Write,Read,Glob,Grep,Bash(git:*),Bash(dotnet:*),Bash(gh pr:*),Bash(gh run:*),Bash(ls:*),Bash(cat:*),Bash(grep:*),Bash(sed:*)"
+  # ---- end repo-specific ----
+
+jobs:
+  gate:
+    name: Week-parity gate
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      run: ${{ steps.parity.outputs.run }}
+    steps:
+      - id: parity
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ inputs.force }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          week=$((10#$(date -u +%V)))
+          run=true
+          if [ $((week % 2)) -eq 1 ]; then
+            if [ "$FORCE" = "true" ] || [ -n "$TAG" ]; then
+              echo "ISO week $week is odd, but force/tag override is set: running"
+            else
+              run=false
+              echo "ISO week $week is odd: exiting early (use workflow_dispatch with force=true to override)"
+            fi
+          else
+            echo "ISO week $week is even: running"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  sync:
+    name: Sync newest stable upstream tag
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    concurrency:
+      group: jb-upstream-sync
+      cancel-in-progress: false
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.JB_SYNC_TOKEN }}
+
+      - name: Merge newest stable upstream tag and open PR
+        id: sync
+        env:
+          GH_TOKEN: ${{ secrets.JB_SYNC_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          JB_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
+          scripts/jellyboost/upstream-sync.sh sync "${args[@]}"
+
+      # ---- repo-specific toolchain (server) ----
+      - name: Setup .NET
+        if: steps.sync.outputs.conflicts == 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      # ---- end repo-specific ----
+
+      - name: Resolve merge conflicts with Claude
+        if: steps.sync.outputs.conflicts == 'true'
+        uses: anthropics/claude-code-action@4845bacbb38b3c4b15d948f035349786f678e068 # v1.0.267
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.JB_SYNC_TOKEN }}
+          claude_args: --max-turns 100 --allowedTools "${{ env.JB_ALLOWED_TOOLS }}"
+          prompt: |
+            You are on branch ${{ steps.sync.outputs.branch }} (PR #${{ steps.sync.outputs.pr_number }}), a merge of
+            upstream tag ${{ steps.sync.outputs.tag }} into main. The last commit contains unresolved conflict markers.
+
+            Do this:
+            1. Find every file with conflict markers (`git diff --name-only HEAD~1 HEAD` is not enough; use
+               `git grep -nE '^(<<<<<<<|>>>>>>>) '`) and resolve them.
+            2. Preserve ALL changes marked with `JELLYBOOST:` comments, and preserve upstream's intent for
+               everything else. Prefer taking upstream's version plus re-applying the Jellyboost change over
+               keeping stale local code. Never delete a `JELLYBOOST:` marker or the change it labels.
+            3. Build: `${{ env.JB_BUILD_CMD }}`. Run the tests: `${{ env.JB_TEST_CMD }}`. Fix what breaks because of
+               the merge. Do not weaken or delete tests to make them pass.
+            4. Commit and push fixes to the SAME branch (${{ steps.sync.outputs.branch }}). Never push to main and
+               never force-push.
+            5. Post one PR comment (`gh pr comment ${{ steps.sync.outputs.pr_number }}`) summarizing: files that
+               conflicted, how each was resolved, build/test results, and anything a human should double-check.
+            Keep the PR labels `conflicts` and `agent-resolved-needs-review`; a human removes them after review.
+
+  canary:
+    name: Canary (upstream master)
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.canary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    concurrency:
+      group: jb-upstream-canary
+      cancel-in-progress: false
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.JB_SYNC_TOKEN }}
+
+      - name: Merge upstream master into canary branch and update report issue
+        env:
+          GH_TOKEN: ${{ secrets.JB_SYNC_TOKEN }}
+          JB_DRY_RUN: ${{ inputs.dry_run }}
+        run: scripts/jellyboost/upstream-sync.sh canary
+
+  fix-ci:
+    name: Fix failing CI on sync branch
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.head_branch, 'sync/') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: jb-sync-fix-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout sync branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.JB_SYNC_TOKEN }}
+
+      - name: Attempt gate (max 2 attempts, tracked by PR labels)
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.JB_SYNC_TOKEN }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: scripts/jellyboost/upstream-sync.sh fix-gate --branch "$BRANCH" --sha "$SHA"
+
+      # ---- repo-specific toolchain (server) ----
+      - name: Setup .NET
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      # ---- end repo-specific ----
+
+      - name: Fix failing CI with Claude
+        if: steps.gate.outputs.run == 'true'
+        uses: anthropics/claude-code-action@4845bacbb38b3c4b15d948f035349786f678e068 # v1.0.267
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.JB_SYNC_TOKEN }}
+          additional_permissions: |
+            actions: read
+          claude_args: --max-turns 100 --allowedTools "${{ env.JB_ALLOWED_TOOLS }}"
+          prompt: |
+            CI failed (run ${{ github.event.workflow_run.id }}: ${{ github.event.workflow_run.html_url }}) on branch
+            ${{ github.event.workflow_run.head_branch }}, PR #${{ steps.gate.outputs.pr_number }}. This is an upstream
+            sync merge; this is fix attempt ${{ steps.gate.outputs.attempt }} of 2.
+
+            Do this:
+            1. Read the failure: `gh run view ${{ github.event.workflow_run.id }} --log-failed`.
+            2. Reproduce locally: build with `${{ env.JB_BUILD_CMD }}` and test with `${{ env.JB_TEST_CMD }}`.
+            3. Fix the root cause, preserving all `JELLYBOOST:`-marked changes and upstream's intent. Do not weaken,
+               skip, or delete tests to get green.
+            4. Commit and push to the SAME branch (${{ github.event.workflow_run.head_branch }}). Never push to main,
+               never force-push.
+            5. Post a PR comment (`gh pr comment ${{ steps.gate.outputs.pr_number }}`) with what failed, what you
+               changed, and whether you are confident it is fixed.
