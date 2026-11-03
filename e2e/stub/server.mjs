@@ -1,6 +1,7 @@
 // Stub of TMDB + Radarr + Sonarr for the Jellyboost Discover e2e tests. Static fixtures, in-memory state,
 // every Radarr/Sonarr write is recorded. Control endpoints: GET /__recorded[?service=radarr|sonarr], POST /__reset.
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 
 const TMDB_KEY = 'e2e-tmdb-key';
 const ARR_KEY = 'e2e-arr-key';
@@ -86,6 +87,13 @@ createServer((req, res) => {
     const p = url.pathname, q = url.searchParams;
     if (p === '/__reset' && req.method === 'POST') { reset(); return send(200, { ok: true }); }
     if (p === '/__recorded') { const s = q.get('service'); return send(200, recorded.filter((r) => !s || r.service === s)); }
+    // inotify log of the LTS volume (written by the lts-watch sidecar): GET /__lts?from=N returns the lines from index N on
+    if (p === '/__lts') {
+      let lines = [];
+      try { lines = readFileSync('/ltslog/lts.log', 'utf8').split('\n').filter(Boolean); } catch { /* sidecar not up yet */ }
+      const from = Number(q.get('from') || 0) || 0;
+      return send(200, { total: lines.length, lines: lines.slice(from) });
+    }
     let m;
     if ((m = p.match(/^\/tmdb\/3(\/.*)$/))) {
       const bearer = (req.headers.authorization || '') === `Bearer ${TMDB_KEY}`;

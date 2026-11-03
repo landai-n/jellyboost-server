@@ -16,6 +16,8 @@ export JB_IMAGE="${JB_IMAGE:-jellyfin/jellyfin:10.11.11}"
 export JB_PORT="${JB_PORT:-8096}"
 export JB_URL="http://localhost:$JB_PORT"
 export JB_STUB_PORT="${JB_STUB_PORT:-8097}"
+# fork runs turn the built-in archive on (LTS volume /archives, watched by the lts-watch sidecar); stock runs leave it off
+if [ "${JB_FORK:-0}" = "1" ]; then export JB_LTS_ROOT="${JB_LTS_ROOT:-/archives}" COMPOSE_PROFILES=fork; else export JB_LTS_ROOT=""; fi
 DC=(docker compose -f "$E2E/docker-compose.yml")
 ART="$E2E/artifacts"
 rm -rf "$ART" "$E2E/.cache/creds.json"; mkdir -p "$ART"
@@ -43,7 +45,10 @@ echo "== generate media"; bash "$E2E/media/generate.sh"
 echo "== compose up"; "${DC[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
 "${DC[@]}" up -d
 echo "== bootstrap"; node "$E2E/scripts/bootstrap.mjs"
-if [ "${JB_FORK:-0}" = "1" ]; then echo "== discover setup (stub)"; node "$E2E/scripts/discover-setup.mjs"; fi
+if [ "${JB_FORK:-0}" = "1" ]; then
+  echo "== discover setup (stub)"; node "$E2E/scripts/discover-setup.mjs"
+  echo "== archive setup (mover options, restart)"; node "$E2E/scripts/archive-setup.mjs"
+fi
 echo "== playwright"
 cd "$E2E/tests"
 if [ ! -d node_modules ]; then npm ci 2>/dev/null || npm install; fi

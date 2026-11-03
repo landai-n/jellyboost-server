@@ -31,5 +31,14 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
       },
     },
+    {
+      // Jellyboost built-in archive (fork only: every test skips unless JB_FORK=1); needs the LTS volume, the lts-watch
+      // sidecar and the archive media from docker-compose.yml / media/generate.sh. Runs last: it adds its own libraries.
+      name: 'archive',
+      testMatch: /archive\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+      },
+    },
   ],
 });

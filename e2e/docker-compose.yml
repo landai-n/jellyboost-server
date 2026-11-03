@@ -1,5 +1,13 @@
 name: jb-e2e
 services:
+  # The library lives in a writable named volume (the archive moves files off it); seeded from the generated media.
+  media-init:
+    image: node:22-alpine
+    container_name: jb-e2e-media-init
+    command: ["sh", "-c", "cp -a /src/. /media/"]
+    volumes:
+      - ./.cache/media:/src:ro
+      - jb-e2e-media:/media
   jellyfin:
     image: ${JB_IMAGE:-jellyfin/jellyfin:10.11.11}
     container_name: jb-e2e-server
@@ -7,10 +15,35 @@ services:
       - "${JB_PORT:-8096}:8096"
     environment:
       JELLYFIN_LOG_DIR: /config/log
+      # fork runs (JB_FORK=1): turns the built-in archive on with this LTS root; empty = archive off
+      JELLYBOOST_LTS_ROOT: ${JB_LTS_ROOT:-}
+    depends_on:
+      media-init:
+        condition: service_completed_successfully
     volumes:
       - jb-e2e-config:/config
       - jb-e2e-cache:/cache
-      - ./.cache/media:/media:ro
+      - jb-e2e-media:/media
+      - jb-e2e-lts:/archives
+  # Watches the LTS volume with inotify and appends one line per event ("<epoch> <EVENTS> <path>") to lts.log, which the
+  # stub serves on GET /__lts so the tests can assert exactly when the archive disk was touched.
+  lts-watch:
+    image: alpine:3.20
+    container_name: jb-e2e-lts-watch
+    profiles: ["fork"]   # run.sh sets COMPOSE_PROFILES=fork for JB_FORK=1 runs
+    command:
+      - sh
+      - -c
+      - |
+        apk add --no-cache inotify-tools >/dev/null
+        mkdir -p /ltslog /archives
+        : > /ltslog/lts.log
+        # a line is written for the watcher itself once the watches exist
+        (sleep 3; echo "# ready" >> /ltslog/lts.log) &
+        exec inotifywait -m -r -e open,access,modify,create,delete,moved_to,moved_from,attrib --timefmt %s --format '%T %e %w%f' /archives >> /ltslog/lts.log 2>/dev/null
+    volumes:
+      - jb-e2e-lts:/archives
+      - jb-e2e-ltslog:/ltslog
   # TMDB + Radarr + Sonarr stand-in for the Discover tests (reached as http://stub:8080 from the server)
   stub:
     image: node:22-alpine
@@ -20,6 +53,10 @@ services:
       - "${JB_STUB_PORT:-8097}:8080"
     volumes:
       - ./stub:/stub:ro
+      - jb-e2e-ltslog:/ltslog:ro
 volumes:
   jb-e2e-config:
   jb-e2e-cache:
+  jb-e2e-media:
+  jb-e2e-lts:
+  jb-e2e-ltslog:
