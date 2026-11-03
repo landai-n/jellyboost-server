@@ -181,8 +181,8 @@ public sealed class ArchiveMover
     /// <summary>Gets or sets a value indicating whether the queued LTS deletes are held back whatever the state of the disk (a maintenance switch; tests use it to observe the queue).</summary>
     public bool DeferredDeletesPaused { get; set; }
 
-    /// <summary>Gets a value indicating whether the mover is currently held to the throttled rate.</summary>
-    public bool Throttled => _throttled;
+    /// <summary>Gets a value indicating whether the mover is currently held to the throttled rate (never while idle).</summary>
+    public bool Throttled => _throttled && _currentJob != Guid.Empty;
 
     /// <summary>Gets the job the mover is working on (empty when idle).</summary>
     public Guid CurrentJobId => _currentJob;
@@ -354,8 +354,8 @@ public sealed class ArchiveMover
 
         var bytes = info.Length;
         var stamp = (info.Length, info.LastWriteTimeUtc);
-        var relative = Path.GetRelativePath(request.LibraryRoot, stsPath);
-        var ltsPath = Path.Combine(_inventory.LtsPrefix, relative);
+        ArchiveLayout.EnsureUniqueLeaf(request.LibraryRoot, _libraryManager.GetVirtualFolders().SelectMany(f => f.Locations ?? []).Where(l => !_options.ArchiverrStubRoots.Contains(l.TrimEnd('/', Path.DirectorySeparatorChar), StringComparer.Ordinal)));
+        var ltsPath = ArchiveLayout.LtsPathFor(_inventory.LtsPrefix, request.LibraryRoot, stsPath);
         var ltsDir = Path.GetDirectoryName(ltsPath)!;
         var stsDir = Path.GetDirectoryName(stsPath)!;
 
@@ -1286,6 +1286,11 @@ public sealed class ArchiveMover
         try
         {
             File.Delete(path);
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // already gone with its folder (a .jbpart renamed into place, an emptied folder): nothing to delete
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

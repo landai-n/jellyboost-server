@@ -44,6 +44,7 @@ public sealed class ArchiveTests : ArchiveTestBase, IClassFixture<ArchiveFactory
         _ = _f.Services.GetRequiredService<MediaBrowser.Model.IO.IFileSystem>().FileExists(path);
         Assert.Single(_f.Log.LtsHits);
 
+        await Task.Delay(50); // atime has the resolution of the kernel tick: a read in the same tick as the first stat would not show
         await File.ReadAllBytesAsync(path); // System.IO, invisible to IFileSystem
         var ex = Assert.ThrowsAny<Exception>(watch.AssertUntouched);
         _out.WriteLine("atime watch fired on a plain read: " + ex.GetType().Name + " changes=" + watch.Changes);

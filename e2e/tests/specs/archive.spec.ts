@@ -201,7 +201,8 @@ const SRC = {
   E: 'ArchiveMovies/Arch Movie E (2024)/Arch Movie E (2024).mkv',
   A: 'ArchiveMovies/Arch Movie A (2020)/Arch Movie A (2020).mkv',
 };
-const LTS_OF = (name: string, file = name) => `/archives/${name}/${file}`;
+// the LTS path mirrors the path below the PARENT of the library root: /media/ArchiveMovies/X -> /archives/ArchiveMovies/X
+const LTS_OF = (name: string, file = name) => `/archives/ArchiveMovies/${name}/${file}`;
 
 test.beforeAll(async ({ baseURL }) => {
   test.setTimeout(600_000 * scale);
@@ -276,7 +277,7 @@ test('archive a movie and a season: jobs finish, tier is LTS, files really moved
   expect(exists('/media/ArchiveMovies/Arch Movie A (2020)/Arch Movie A (2020).en.srt')).toBe(false);
   expect(exists('/media/ArchiveMovies/Arch Movie A (2020)/poster.jpg')).toBe(true);
   expect(exists('/media/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E01.mkv')).toBe(false);
-  expect(exists('/archives/Arch Show (2015)/Season 01/Arch Show S01E01.mkv')).toBe(true);
+  expect(exists('/archives/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E01.mkv')).toBe(true);
   expect(exists('/media/ArchiveShows/Arch Show (2015)/Season 02/Arch Show S02E01.mkv')).toBe(true);
 
   const evs = await ltsSince(mark);
@@ -423,7 +424,7 @@ test('library scan leaves items, user data and images unchanged and touches noth
   expectNoLtsTouch(evs);
   // the archived files are still not on STS (a scan must not resurrect them) and still on LTS
   expect(exists('/media/ArchiveMovies/Arch Movie A (2020)/Arch Movie A (2020).mkv')).toBe(false);
-  expect(exists('/archives/Arch Movie A (2020)/Arch Movie A (2020).mkv')).toBe(true);
+  expect(exists('/archives/ArchiveMovies/Arch Movie A (2020)/Arch Movie A (2020).mkv')).toBe(true);
   expect((await tierOf(season[1])).Summary).toBe('LTS');
 });
 
@@ -538,7 +539,7 @@ test('playing an archived episode prefetches its season; the playing episode sta
   expect(j2[0].State).toBe('paused');
   await sleep(4000);
   expect((await fileTier(ep[1][2])).Tier, 'the playing episode stays on LTS while playing').toBe('LTS');
-  expect(exists('/archives/Arch Show (2015)/Season 01/Arch Show S01E02.mkv')).toBe(true);
+  expect(exists('/archives/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E02.mkv')).toBe(true);
   expect((await fileTier(ep[1][1])).Tier, 'the episode before the playing one is not prefetched').toBe('LTS');
   expect(await jobsOf(ep[1][1], { Origin: 'prefetch' })).toHaveLength(0);
   expect(exists('/media/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E03.mkv')).toBe(true);
@@ -552,9 +553,9 @@ test('playing an archived episode prefetches its season; the playing episode sta
   const e2 = await rangeGet(streamUrl(ep[1][2]), 0, 1_000_000);
   expect(sha(e2.buf)).toBe(sha(hostFile('ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E02.mkv').subarray(0, e2.buf.length)));
   // the LTS copies are deleted (the restore itself woke the disk, so the deferred delete may run)
-  await waitFor('LTS copies of E02/E03 deleted', async () => !exists('/archives/Arch Show (2015)/Season 01/Arch Show S01E02.mkv') && !exists('/archives/Arch Show (2015)/Season 01/Arch Show S01E03.mkv'), 90_000 * scale, 1000).catch(() => undefined);
+  await waitFor('LTS copies of E02/E03 deleted', async () => !exists('/archives/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E02.mkv') && !exists('/archives/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E03.mkv'), 90_000 * scale, 1000).catch(() => undefined);
   const evs = await ltsSince(mark);
-  const left = [2, 3].filter((n) => exists(`/archives/Arch Show (2015)/Season 01/Arch Show S01E0${n}.mkv`));
+  const left = [2, 3].filter((n) => exists(`/archives/ArchiveShows/Arch Show (2015)/Season 01/Arch Show S01E0${n}.mkv`));
   note('season-prefetch', { jobs: (await ok(`${A}/Jobs?limit=500`)).Items.filter((j: any) => j.Origin === 'prefetch').map((j: any) => `${j.Title}:${j.State}`), ltsEvents: counts(evs), ltsCopiesLeft: left, status: await status() });
   expect(left, 'LTS copies deleted after the restore').toHaveLength(0);
   expect((await fileTier(ep[1][1])).Tier).toBe('LTS');
@@ -629,7 +630,7 @@ test('archive in flight while streaming: playback continues across the swap, the
   const src = hostFile(SRC.C);
   const url = streamUrl(M.C);
   const stsPath = '/media/ArchiveMovies/Arch Movie C (2022)/Arch Movie C (2022).mkv';
-  const ltsPath = '/archives/Arch Movie C (2022)/Arch Movie C (2022).mkv';
+  const ltsPath = '/archives/ArchiveMovies/Arch Movie C (2022)/Arch Movie C (2022).mkv';
   expect((await fileTier(M.C)).Tier).toBe('STS');
 
   // a keeper reader on another file switches the mover to its throttled rate (1 MB/s) before the job starts
@@ -707,7 +708,7 @@ test('seeking during a restore swap: every range is a 206 with the right bytes, 
   const src = hostFile(SRC.C);
   const url = streamUrl(M.C);
   const stsPath = '/media/ArchiveMovies/Arch Movie C (2022)/Arch Movie C (2022).mkv';
-  const ltsPath = '/archives/Arch Movie C (2022)/Arch Movie C (2022).mkv';
+  const ltsPath = '/archives/ArchiveMovies/Arch Movie C (2022)/Arch Movie C (2022).mkv';
   expect((await fileTier(M.C)).Tier).toBe('LTS');
 
   const mark = await ltsMark();

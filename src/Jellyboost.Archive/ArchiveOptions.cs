@@ -59,6 +59,15 @@ public sealed class ArchiveOptions
     /// <summary>Gets or sets the age after which the leak sweep drops a transcode reader no session explains.</summary>
     public TimeSpan ReaderLeakAge { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>Gets or sets the path of Archiverr's database for the one-time migration (empty = no migration).</summary>
+    public string? ArchiverrDatabasePath { get; set; }
+
+    /// <summary>Gets or sets the stub roots of Archiverr (empty = detect the library paths in an <c>archived</c> folder).</summary>
+    public IReadOnlyList<string> ArchiverrStubRoots { get; set; } = [];
+
+    /// <summary>Gets or sets how long after the server started the Archiverr migration waits before it looks at the library.</summary>
+    public TimeSpan ArchiverrStartupDelay { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Gets a value indicating whether the archive is configured.</summary>
     public bool Enabled => !string.IsNullOrWhiteSpace(LtsRoot);
 
@@ -77,6 +86,8 @@ public sealed class ArchiveOptions
             LtsDeleteWindowStartHour = config.LtsDeleteWindowStartHour,
             LtsDeleteWindowEndHour = config.LtsDeleteWindowEndHour,
             PrewarmBytes = Math.Max(0, config.PrewarmMB) * 1024L * 1024,
+            ArchiverrDatabasePath = string.IsNullOrWhiteSpace(config.ArchiverrDatabasePath) ? null : config.ArchiverrDatabasePath,
+            ArchiverrStubRoots = (config.ArchiverrStubRoots ?? []).Where(r => !string.IsNullOrWhiteSpace(r)).ToArray(),
         };
     }
 }

@@ -10,6 +10,23 @@ namespace Jellyboost.Abstractions;
 public static class ArchiveGate
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, IDisposable> Owned = new();
+    private static readonly System.Threading.AsyncLocal<string?> LtsAllowance = new();
+
+    /// <summary>
+    /// Allows <see cref="ThrowIfArchived"/> to pass for the current async flow only (an <c>AsyncLocal</c>, so no other request or
+    /// background task gets the exemption), for a deliberate one-off read of LTS such as the probe of the Archiverr migration.
+    /// </summary>
+    /// <param name="reason">Who asks and why (kept for diagnostics).</param>
+    /// <returns>A scope; dispose to close the allowance.</returns>
+    public static IDisposable AllowLtsAccess(string reason)
+    {
+        var previous = LtsAllowance.Value;
+        LtsAllowance.Value = reason;
+        return new AllowanceScope(previous);
+    }
+
+    /// <summary>Gets the reason of the allowance open in the current async flow, if any.</summary>
+    public static string? CurrentAllowance => LtsAllowance.Value;
 
     /// <summary>Gets or sets the inventory answering the hooks. Never null.</summary>
     public static IArchiveInventory Current { get; set; } = NullArchiveInventory.Instance;
@@ -127,7 +144,7 @@ public static class ArchiveGate
     /// <exception cref="InvalidOperationException">The path is on LTS.</exception>
     public static void ThrowIfArchived(string? path)
     {
-        if (IsArchivedPath(path))
+        if (IsArchivedPath(path) && LtsAllowance.Value is null)
         {
             throw new InvalidOperationException("Refusing to read an archived file in the background: " + path);
         }
@@ -169,5 +186,14 @@ public static class ArchiveGate
         }
 
         return kept.Count == scanned.Length ? scanned : kept.ToArray();
+    }
+
+    private sealed class AllowanceScope : IDisposable
+    {
+        private readonly string? _previous;
+
+        public AllowanceScope(string? previous) => _previous = previous;
+
+        public void Dispose() => LtsAllowance.Value = _previous;
     }
 }
