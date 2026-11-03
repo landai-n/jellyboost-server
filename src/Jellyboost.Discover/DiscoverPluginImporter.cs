@@ -268,7 +268,7 @@ public class DiscoverPluginImporter
         try
         {
             _plugins.DisablePlugin(plugin);
-            _logger.LogWarning("Jellyboost Discover: the Discoverr plugin ({Id}) is now disabled, so it does not show next to Jellyboost Discover. It stays active until Jellyfin restarts; its files are kept.", PluginId);
+            _logger.LogWarning("Jellyboost Discover: the Discoverr plugin ({Id}) is now disabled, so it does not show next to Jellyboost Discover. It stays active until Jellyfin restarts, and Jellyfin then removes its folder (its saved data in plugins/Jellyfin.Plugin.Discoverr is kept).", PluginId);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
