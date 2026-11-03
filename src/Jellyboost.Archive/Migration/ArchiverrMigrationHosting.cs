@@ -105,5 +105,6 @@ public class ArchiverrMigrationController : ControllerBase
     [HttpPost("Archiverr")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<ActionResult<ArchiverrMigrationReport>> Run([FromQuery] bool dryRun = true, CancellationToken cancellationToken = default)
-        => await _migration.RunAsync(null, dryRun, cancellationToken).ConfigureAwait(false);
+        // a real run is not tied to the request: a closed tab or a proxy timeout must not stop it halfway
+        => await _migration.RunAsync(null, dryRun, dryRun ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
 }
