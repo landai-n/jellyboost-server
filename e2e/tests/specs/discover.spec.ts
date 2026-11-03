@@ -271,14 +271,14 @@ test('UI: #/discover lists titles, a title opens its dialog, Request marks it re
   await expect(dialog.getByText('Beta is another stub movie.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Request', exact: true }).click();
   await expect(dialog.getByText('Request sent')).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.locator('.MuiChip-root', { hasText: 'Requested' })).toBeVisible();
+  await expect(dialog.locator('.dscv-chip.requested', { hasText: 'Requested' })).toBeVisible();
 
   const posts = (await recorded('radarr')).filter((x) => x.method === 'POST' && x.path === '/movie');
   expect(posts.map((p) => p.body.tmdbId)).toContain(604);
 
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator('.jellyboost-discover-card:has([aria-label="Stub Movie Beta"]) .indicator[title="Requested"]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.jellyboost-discover-card:has([aria-label="Stub Movie Beta"]) .dscv-status[title="Requested"]').first()).toBeVisible({ timeout: 30_000 });
 });
 
 test('UI: dashboard Discover page loads and Save round-trips', async ({ page, baseURL }) => {
