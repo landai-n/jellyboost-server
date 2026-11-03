@@ -810,6 +810,7 @@ test('subtitles of an archived movie: the external .srt (moved with it) and the 
 });
 
 test('no archive errors in the server log, nothing was refused, nothing is left half-moved', async () => {
+  test.setTimeout(240_000 * scale); // waits up to 180 s for the subtitle extraction lease (120 s) to expire
   const log = serverLog();
   const bad = log.split('\n').filter((l) => /Refusing to read an archived file/.test(l) || (/\[ERR\]/.test(l) && /Jellyboost\.Archive/.test(l)));
   note('server-log', { suspiciousLines: bad.slice(0, 10) });
