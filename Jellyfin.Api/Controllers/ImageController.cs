@@ -1661,7 +1661,8 @@ public class ImageController : BaseJellyfinApiController
         }
         else
         {
-            splashscreenPath = Path.Combine(_appPaths.DataPath, "splashscreen.png");
+            // JELLYBOOST: serve the bundled splash instead of the generated library collage.
+            splashscreenPath = Path.Combine(_appPaths.ProgramSystemPath, "jellyboost", "jellyboost-splash.png");
             if (!System.IO.File.Exists(splashscreenPath))
             {
                 return NotFound();

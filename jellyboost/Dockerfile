@@ -1,0 +1,182 @@
+# syntax=docker/dockerfile:1
+#
+# Jellyboost server image. Runtime layout mirrors the official jellyfin/jellyfin image
+# (github.com/jellyfin/jellyfin-packaging, docker/Dockerfile @ v10.11.11-202606061137): the server is
+# published self-contained (no separate .NET runtime in the final image) onto debian:trixie-slim.
+#
+# Build (from the server/ directory, with jellyboost-web checked out next to it):
+#   docker build -f jellyboost/Dockerfile --build-context web=../web \
+#       --build-arg JELLYFIN_VERSION=10.11.11 -t jellyboost-server:dev .
+#
+# The `web` build context is REQUIRED: it must point at the jellyboost-web source tree
+# (CI checks out landai-n/jellyboost-web at the ref pinned in jellyboost/web.ref).
+# Linux/amd64 only.
+
+ARG DOTNET_VERSION=9.0
+ARG NODEJS_VERSION=22
+ARG OS_VERSION=trixie
+ARG FFMPEG_PACKAGE=jellyfin-ffmpeg7
+
+# https://github.com/intel/compute-runtime/releases (versions as pinned by jellyfin-packaging for 10.11.11)
+ARG GMMLIB_VER=22.10.0
+# >= Gen12 graphics (current)
+ARG IGC2_VER=2.34.4
+ARG IGC2_BUILD=21428
+ARG NEO_VER=26.18.38308.1
+# <= Gen11 graphics (legacy)
+ARG IGC1_LEGACY_VER=1.0.17537.24
+ARG NEO_LEGACY_VER=24.35.30872.36
+
+#
+# (a) Web client, from the additional build context "web"
+#
+FROM --platform=linux/amd64 node:${NODEJS_VERSION} AS web-build
+ARG JELLYFIN_VERSION
+ENV JELLYFIN_VERSION=${JELLYFIN_VERSION}
+WORKDIR /src
+COPY --from=web . .
+RUN npm ci --no-audit --unsafe-perm \
+ && npm run build:production \
+ && mv dist /web
+
+#
+# (b) Server
+#
+FROM --platform=linux/amd64 mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS server-build
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/root/.nuget/packages \
+    dotnet publish Jellyfin.Server \
+      --configuration Release \
+      --runtime linux-x64 \
+      --self-contained true \
+      --output /server \
+      -p:DebugSymbols=false -p:DebugType=none
+
+#
+# (c) Runtime
+#
+FROM --platform=linux/amd64 debian:${OS_VERSION}-slim AS runtime
+
+ARG OS_VERSION
+ARG FFMPEG_PACKAGE
+ARG GMMLIB_VER
+ARG IGC2_VER
+ARG IGC2_BUILD
+ARG NEO_VER
+ARG IGC1_LEGACY_VER
+ARG NEO_LEGACY_VER
+
+ENV HEALTHCHECK_URL=http://localhost:8096/health
+
+ENV DEBIAN_FRONTEND="noninteractive" \
+    LC_ALL="en_US.UTF-8" \
+    LANG="en_US.UTF-8" \
+    LANGUAGE="en_US:en" \
+    JELLYFIN_DATA_DIR="/config" \
+    JELLYFIN_CACHE_DIR="/cache" \
+    JELLYFIN_CONFIG_DIR="/config/config" \
+    JELLYFIN_LOG_DIR="/config/log" \
+    JELLYFIN_WEB_DIR="/jellyfin/jellyfin-web" \
+    JELLYFIN_FFMPEG="/usr/lib/jellyfin-ffmpeg/ffmpeg"
+
+# required for fontconfig cache
+ENV XDG_CACHE_HOME=${JELLYFIN_CACHE_DIR}
+
+# https://github.com/dlemstra/Magick.NET/issues/707#issuecomment-785351620
+ENV MALLOC_TRIM_THRESHOLD_=131072
+
+ENV NVIDIA_VISIBLE_DEVICES="all"
+ENV NVIDIA_DRIVER_CAPABILITIES="compute,video,utility"
+
+# Jellyfin apt repository
+RUN apt-get update \
+ && apt-get install --no-install-recommends --no-install-suggests --yes \
+    ca-certificates \
+    gnupg \
+    curl \
+ && mkdir -p /etc/apt/keyrings \
+ && curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key \
+  | gpg --dearmor -o /etc/apt/keyrings/jellyfin.gpg \
+ && printf '%s\n' \
+    'Types: deb' \
+    'URIs: https://repo.jellyfin.org/debian' \
+    "Suites: ${OS_VERSION}" \
+    'Components: main' \
+    'Architectures: amd64' \
+    'Signed-By: /etc/apt/keyrings/jellyfin.gpg' \
+    > /etc/apt/sources.list.d/jellyfin.sources
+
+# jellyfin-ffmpeg (bundles the VAAPI/QSV userspace drivers) and runtime libraries
+RUN apt-get update \
+ && apt-get install --no-install-recommends --no-install-suggests --yes \
+    ${FFMPEG_PACKAGE} \
+    openssl \
+    locales \
+    libicu76 \
+    libfontconfig1 \
+    libfreetype6 \
+    libjemalloc2 \
+    libdrm2 \
+ && sed -i -e 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen && locale-gen \
+ && apt-get remove gnupg apt-transport-https --yes \
+ && apt-get clean autoclean --yes \
+ && apt-get autoremove --yes \
+ && rm -rf /var/cache/apt/archives* /var/lib/apt/lists/*
+
+# Intel OpenCL tone mapping dependencies (NEO / IGC), as in the official image
+RUN mkdir intel-compute-runtime \
+ && cd intel-compute-runtime \
+ && curl -fsSLO https://github.com/intel/compute-runtime/releases/download/${NEO_VER}/libigdgmm12_${GMMLIB_VER}_amd64.deb \
+         -fsSLO https://github.com/intel/intel-graphics-compiler/releases/download/v${IGC2_VER}/intel-igc-core-2_${IGC2_VER}+${IGC2_BUILD}_amd64.deb \
+         -fsSLO https://github.com/intel/intel-graphics-compiler/releases/download/v${IGC2_VER}/intel-igc-opencl-2_${IGC2_VER}+${IGC2_BUILD}_amd64.deb \
+         -fsSLO https://github.com/intel/compute-runtime/releases/download/${NEO_VER}/intel-opencl-icd_${NEO_VER}-0_amd64.deb \
+         -fsSLO https://github.com/intel/intel-graphics-compiler/releases/download/igc-${IGC1_LEGACY_VER}/intel-igc-core_${IGC1_LEGACY_VER}_amd64.deb \
+         -fsSLO https://github.com/intel/intel-graphics-compiler/releases/download/igc-${IGC1_LEGACY_VER}/intel-igc-opencl_${IGC1_LEGACY_VER}_amd64.deb \
+         -fsSLO https://github.com/intel/compute-runtime/releases/download/${NEO_LEGACY_VER}/intel-opencl-icd-legacy1_${NEO_LEGACY_VER}_amd64.deb \
+ && apt-get update \
+ && apt-get install --no-install-recommends --no-install-suggests -f -y ./*.deb \
+ && cd .. \
+ && rm -rf intel-compute-runtime \
+ && apt-get clean autoclean --yes \
+ && apt-get autoremove --yes \
+ && rm -rf /var/cache/apt/archives* /var/lib/apt/lists/*
+
+# Fonts for east asian languages rendering
+RUN apt-get update --yes \
+ && apt-get install --no-install-recommends --no-install-suggests --yes \
+        fonts-wqy-zenhei \
+        fonts-wqy-microhei \
+        fonts-arphic-ukai \
+        fonts-arphic-uming \
+        fonts-noto-cjk \
+        fonts-ipafont-mincho \
+        fonts-ipafont-gothic \
+        fonts-unfonts-core \
+ && apt-get clean autoclean --yes \
+ && apt-get autoremove --yes \
+ && rm -rf /var/cache/apt/archives* /var/lib/apt/lists/*
+
+# jemalloc: link the library to a stable path
+RUN mkdir -p /usr/lib/jellyfin \
+ && ln -s /usr/lib/x86_64-linux-gnu/libjemalloc.so.2 /usr/lib/jellyfin/libjemalloc.so.2
+ENV LD_PRELOAD=/usr/lib/jellyfin/libjemalloc.so.2
+
+RUN mkdir -p ${JELLYFIN_DATA_DIR} ${JELLYFIN_CACHE_DIR} /media \
+ && chmod 777 ${JELLYFIN_DATA_DIR} ${JELLYFIN_CACHE_DIR} /media
+
+COPY --from=server-build /server /jellyfin
+COPY --from=web-build /web /jellyfin/jellyfin-web
+
+ARG JELLYFIN_VERSION
+LABEL "org.opencontainers.image.title"="Jellyboost"
+LABEL "org.opencontainers.image.description"="Jellyboost: private Jellyfin fork"
+LABEL "org.opencontainers.image.version"="${JELLYFIN_VERSION}"
+
+EXPOSE 8096
+VOLUME ${JELLYFIN_DATA_DIR} ${JELLYFIN_CACHE_DIR}
+ENTRYPOINT ["/jellyfin/jellyfin"]
+
+HEALTHCHECK --interval=30s --timeout=30s --start-period=10s --retries=3 \
+     CMD curl --noproxy 'localhost' -Lk -fsS "${HEALTHCHECK_URL}" || exit 1

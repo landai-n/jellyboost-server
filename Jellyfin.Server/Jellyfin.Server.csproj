@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <Content Include="Jellyfin.Server.ico" />
+    <!-- JELLYBOOST: bundled default splashscreen, copied next to the binaries (see ImageController.GetSplashscreen). -->
+    <Content Include="..\jellyboost\res\jellyboost-splash.png" Link="jellyboost\jellyboost-splash.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
