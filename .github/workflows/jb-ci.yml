@@ -155,16 +155,10 @@ jobs:
   image:
     name: Container image
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.')) }}
-    needs:
-      - test
-      - api-compat
-      - abi-compat
+    # builds and runs e2e alongside the test jobs; the publish job pushes only once all of them passed
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write
-    env:
-      PUSH: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout server
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -248,17 +242,70 @@ jobs:
             e2e/artifacts
             e2e/tests/playwright-report
 
+  publish:
+    name: Publish image
+    if: ${{ github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.'))) }}
+    needs:
+      - test
+      - api-compat
+      - abi-compat
+      - image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read pinned refs
+        id: refs
+        run: |
+          echo "web_ref=$(tr -d '[:space:]' < jellyboost/web.ref)" >> "$GITHUB_OUTPUT"
+          upstream=$(tr -d '[:space:]' < jellyboost/upstream.ref)
+          echo "jellyfin_version=${upstream#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout jellyboost-web
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: landai-n/jellyboost-web
+          ref: ${{ steps.refs.outputs.web_ref }}
+          token: ${{ secrets.JB_WEB_REPO_TOKEN }}
+          path: web
+          persist-credentials: false
+
+      - name: Prepare web build context
+        run: rm -rf web/.git
+
+      - name: Compute image tags
+        id: meta
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/jellyboost-server"
+          image="${image,,}"
+          tags="${image}:sha-${GITHUB_SHA::12}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tags="${tags}"$'\n'"${image}:${GITHUB_REF_NAME#v}"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "${tags}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Log in to GHCR
-        if: ${{ env.PUSH == 'true' }}
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Only reached when e2e passed. Layers come from the cache populated by the build above.
+      # Layers come from the cache the image job populated, so this does not rebuild.
       - name: Push image
-        if: ${{ env.PUSH == 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .

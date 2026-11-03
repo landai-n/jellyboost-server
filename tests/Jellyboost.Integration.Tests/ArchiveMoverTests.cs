@@ -680,6 +680,16 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         Assert.Equal(0, status.GetProperty("FileStates").GetProperty("ARCHIVING").GetInt32());
         Assert.True(status.GetProperty("JobStates").TryGetProperty("queued", out _));
 
+        // the dashboard asks for camelCase, like the rest of the Jellyfin API allows
+        using (var camelRequest = new HttpRequestMessage(HttpMethod.Get, "Jellyboost/Archive/Status"))
+        {
+            camelRequest.Headers.Accept.ParseAdd("application/json; profile=\"CamelCase\"");
+            using var camel = await admin.SendAsync(camelRequest);
+            camel.EnsureSuccessStatusCode();
+            using var camelJson = JsonDocument.Parse(await camel.Content.ReadAsStringAsync());
+            Assert.True(camelJson.RootElement.GetProperty("enabled").GetBoolean());
+        }
+
         // not found / unsupported
         using (var missing = await admin.PostAsync($"Jellyboost/Archive/Items/{Guid.NewGuid()}/Archive", null))
         {

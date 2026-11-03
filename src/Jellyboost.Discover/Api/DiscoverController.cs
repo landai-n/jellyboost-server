@@ -7,6 +7,7 @@ using Jellyboost.Discover.Feeds;
 using Jellyboost.Discover.Configuration;
 using Jellyboost.Discover.Live;
 using Jellyboost.Discover.Tmdb;
+using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -75,7 +76,7 @@ public class DiscoverController : ControllerBase
     }
 
     [HttpGet("Rows", Name = "GetDiscoverRows")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverRowsResponse>> Rows(CancellationToken ct)
     {
         if (UserId is not { } user)
@@ -94,7 +95,7 @@ public class DiscoverController : ControllerBase
     }
 
     [HttpGet("Rows/{rowId}", Name = "GetDiscoverRow")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverRowPage>> Row([FromRoute] string rowId, [FromQuery] int page = 1, [FromQuery] string? type = null, CancellationToken ct = default)
     {
         if (UserId is null)
@@ -115,7 +116,7 @@ public class DiscoverController : ControllerBase
 
     /// <summary>What is downloading right now (progress, ETA) and every title's status, polled by the UI.</summary>
     [HttpGet("Live", Name = "GetDiscoverLive")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverLiveInfo>> Live(CancellationToken ct)
     {
         if (UserId is null)
@@ -135,7 +136,7 @@ public class DiscoverController : ControllerBase
     }
 
     [HttpGet("Catalog/{providerId:int}", Name = "GetDiscoverCatalog")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverRowPage>> Catalog(
         [FromRoute] int providerId,
         [FromQuery] string type = "movie",
@@ -161,7 +162,7 @@ public class DiscoverController : ControllerBase
     }
 
     [HttpGet("Genres/{mediaType}", Name = "GetDiscoverGenres")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<List<JellyboostDiscoverGenreInfo>>> Genres([FromRoute] string mediaType, CancellationToken ct)
     {
         if (UserId is null)
@@ -185,7 +186,7 @@ public class DiscoverController : ControllerBase
     }
 
     [HttpGet("Details/{mediaType}/{tmdbId:int}", Name = "GetDiscoverDetails")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverDetailsResponse>> Details([FromRoute] string mediaType, [FromRoute] int tmdbId, CancellationToken ct)
     {
         if (UserId is null)
@@ -210,7 +211,7 @@ public class DiscoverController : ControllerBase
     }
 
     [HttpPost("Request", Name = "CreateDiscoverRequest")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverMessageResponse>> CreateRequest([FromBody] JellyboostDiscoverRequestBody body, CancellationToken ct)
     {
         if (UserId is not { } user)
@@ -240,7 +241,7 @@ public class DiscoverController : ControllerBase
     /// watched (owned=true), or titles not in the library (owned=false). type: movie, tv or all.
     /// </summary>
     [HttpGet("Recommendations", Name = "GetDiscoverRecommendations")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverRowPage>> Recommendations([FromQuery] string type = "all", [FromQuery] bool owned = false, CancellationToken ct = default)
     {
         if (UserId is not { } user)
@@ -265,7 +266,7 @@ public class DiscoverController : ControllerBase
 
     /// <summary>Asks Radarr/Sonarr to search again for a wanted title that was not found (series: the given seasons, none = all).</summary>
     [HttpPost("Search", Name = "SearchDiscoverAgain")]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverMessageResponse>> SearchAgain([FromBody] JellyboostDiscoverRequestBody body, CancellationToken ct)
     {
         if (UserId is not { } user)
@@ -293,7 +294,7 @@ public class DiscoverController : ControllerBase
     /// <summary>Services and rows as used (the defaults when nothing is configured yet), for the config page.</summary>
     [HttpGet("Config/Effective", Name = "GetDiscoverEffectiveConfig")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public ActionResult<object> Effective()
     {
         var cfg = _config();
@@ -309,7 +310,7 @@ public class DiscoverController : ControllerBase
     /// <summary>Config page "Test": TMDB, Radarr or Sonarr, with the values typed in the form (not yet saved).</summary>
     [HttpPost("Test/{service}", Name = "TestDiscoverService")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverMessageResponse>> Test([FromRoute] string service, [FromBody] JellyboostDiscoverTestBody body, CancellationToken ct)
     {
         try
@@ -342,7 +343,7 @@ public class DiscoverController : ControllerBase
     /// <summary>Quality profiles and root folders of Radarr or Sonarr, for the config page dropdowns.</summary>
     [HttpPost("Arr/{service}/Options", Name = "GetDiscoverArrOptions")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    [Produces(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverArrOptions>> JellyboostDiscoverArrOptions([FromRoute] string service, [FromBody] JellyboostDiscoverTestBody body, CancellationToken ct)
     {
         if (ArrFor(service, body) is not { } arr)

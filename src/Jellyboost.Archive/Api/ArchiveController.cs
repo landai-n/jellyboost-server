@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Jellyboost.Data.Entities;
+using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
@@ -13,7 +14,7 @@ namespace Jellyboost.Archive.Api;
 [ApiController]
 [Route("Jellyboost/Archive")]
 [Authorize(Policy = Policies.RequiresElevation)]
-[Produces(MediaTypeNames.Application.Json)]
+[Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
 public class ArchiveController : ControllerBase
 {
     private readonly ArchiveInventory _inventory;

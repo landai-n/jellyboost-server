@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.7-labs
 #
 # Jellyboost server image. Runtime layout mirrors the official jellyfin/jellyfin image
 # (github.com/jellyfin/jellyfin-packaging, docker/Dockerfile @ v10.11.11-202606061137): the server is
@@ -36,9 +36,11 @@ FROM --platform=$BUILDPLATFORM node:${NODEJS_VERSION} AS web-build
 ARG JELLYFIN_VERSION
 ENV JELLYFIN_VERSION=${JELLYFIN_VERSION}
 WORKDIR /src
+# dependencies first, so a source-only change reuses the npm ci layer from the build cache
+COPY --from=web package.json package-lock.json ./
+RUN npm ci --no-audit --unsafe-perm
 COPY --from=web . .
-RUN npm ci --no-audit --unsafe-perm \
- && npm run build:production \
+RUN npm run build:production \
  && mv dist /web
 
 #
@@ -46,10 +48,15 @@ RUN npm ci --no-audit --unsafe-perm \
 #
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS server-build
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
+# packages live in the restore layer (not a cache mount, which the CI layer cache does not keep)
+ENV NUGET_PACKAGES=/nuget
 WORKDIR /src
+# project files first, so a source-only change reuses the restore layer from the build cache
+COPY --parents global.json nuget.config Directory.Build.props Directory.Packages.props stylecop.json **/*.csproj ./
+RUN dotnet restore Jellyfin.Server --runtime linux-x64 -p:SelfContained=true
 COPY . .
-RUN --mount=type=cache,target=/root/.nuget/packages \
-    dotnet publish Jellyfin.Server \
+RUN dotnet publish Jellyfin.Server \
+      --no-restore \
       --configuration Release \
       --runtime linux-x64 \
       --self-contained true \

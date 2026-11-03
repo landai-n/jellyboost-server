@@ -1,4 +1,5 @@
 using Jellyboost.Archive.Api;
+using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -25,7 +26,7 @@ public static class ArchiverrMigrationServiceCollectionExtensions
 [ApiController]
 [Route("Jellyboost/Archive/Migration")]
 [Authorize(Policy = Policies.RequiresElevation)]
-[Produces(System.Net.Mime.MediaTypeNames.Application.Json)]
+[Produces(System.Net.Mime.MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
 public class ArchiverrMigrationController : ControllerBase
 {
     private readonly ArchiverrMigrationService _migration;
