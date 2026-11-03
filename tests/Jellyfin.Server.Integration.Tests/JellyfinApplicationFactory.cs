@@ -42,6 +42,11 @@ namespace Jellyfin.Server.Integration.Tests
             StartupHelpers.PerformStaticInitialization();
         }
 
+        /// <summary>
+        /// Gets the data directory to use instead of a random one (JELLYBOOST: lets a test start a second host on the same data).
+        /// </summary>
+        protected virtual string? DataRoot => null;
+
         /// <inheritdoc/>
         protected override IHostBuilder CreateHostBuilder()
         {
@@ -57,7 +62,7 @@ namespace Jellyfin.Server.Integration.Tests
             var commandLineOpts = new StartupOptions();
 
             // Use a temporary directory for the application paths
-            var webHostPathRoot = Path.Combine(_testPathRoot, "test-host-" + Path.GetFileNameWithoutExtension(Path.GetRandomFileName()));
+            var webHostPathRoot = DataRoot ?? Path.Combine(_testPathRoot, "test-host-" + Path.GetFileNameWithoutExtension(Path.GetRandomFileName())); // JELLYBOOST: tests may pin the data directory to restart a host on it
             Directory.CreateDirectory(Path.Combine(webHostPathRoot, "logs"));
             Directory.CreateDirectory(Path.Combine(webHostPathRoot, "config"));
             Directory.CreateDirectory(Path.Combine(webHostPathRoot, "cache"));

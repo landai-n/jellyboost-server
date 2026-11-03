@@ -79,7 +79,7 @@ public class KeyframeExtractionScheduledTask : IScheduledTask
 
                 // Only local files supported
                 var path = video.Path;
-                if (File.Exists(path))
+                if (!Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(path) && File.Exists(path)) // JELLYBOOST: archived files are never read by background work
                 {
                     foreach (var extractor in _keyframeExtractors)
                     {

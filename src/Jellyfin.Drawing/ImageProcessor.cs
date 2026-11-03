@@ -411,11 +411,11 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
 
     /// <inheritdoc />
     public string GetImageCacheTag(BaseItem item, ItemImageInfo image)
-        => GetImageCacheTag(item.Path, image.DateModified);
+        => GetImageCacheTag(Jellyboost.Abstractions.ArchiveGate.GetLibraryPath(item.Id, item.Path), image.DateModified); // JELLYBOOST: tag survives a move to LTS
 
     /// <inheritdoc />
     public string GetImageCacheTag(BaseItemDto item, ItemImageInfo image)
-        => GetImageCacheTag(item.Path, image.DateModified);
+        => GetImageCacheTag(Jellyboost.Abstractions.ArchiveGate.GetLibraryPath(item.Id, item.Path), image.DateModified); // JELLYBOOST: tag survives a move to LTS
 
     /// <inheritdoc />
     public string? GetImageCacheTag(BaseItemDto item, ChapterInfo chapter)
@@ -425,7 +425,7 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
             return null;
         }
 
-        return GetImageCacheTag(item.Path, chapter.ImageDateModified);
+        return GetImageCacheTag(Jellyboost.Abstractions.ArchiveGate.GetLibraryPath(item.Id, item.Path), chapter.ImageDateModified); // JELLYBOOST: tag survives a move to LTS
     }
 
     /// <inheritdoc />

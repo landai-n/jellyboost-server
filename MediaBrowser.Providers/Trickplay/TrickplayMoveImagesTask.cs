@@ -94,7 +94,7 @@ public class TrickplayMoveImagesTask : IScheduledTask
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var video = items.OfType<Video>().FirstOrDefault(i => i.Id.Equals(trickplayInfo.ItemId));
-                if (video is null)
+                if (video is null || Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(video.Path)) // JELLYBOOST: archived files are never read by background work
                 {
                     continue;
                 }

@@ -428,6 +428,13 @@ namespace MediaBrowser.Controller.Entities
 
                     if (currentChildren.TryGetValue(child.Id, out BaseItem currentChild))
                     {
+                        // JELLYBOOST: a new file at the STS path of an archived item replaces the archived copy
+                        if (Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(currentChild.Path) && Jellyboost.Abstractions.ArchiveGate.NotifyStsFileAppeared(currentChild.Id, child.Path))
+                        {
+                            currentChild.Path = child.Path;
+                            await currentChild.UpdateToRepositoryAsync(ItemUpdateType.MetadataImport, cancellationToken).ConfigureAwait(false);
+                        }
+
                         validChildren.Add(currentChild);
 
                         if (currentChild.UpdateFromResolvedItem(child) > ItemUpdateType.None)
@@ -458,6 +465,12 @@ namespace MediaBrowser.Controller.Entities
                 {
                     foreach (var item in itemsRemoved)
                     {
+                        // JELLYBOOST: archived files, and folders holding archived files, stay although STS no longer lists them
+                        if (Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path) || Jellyboost.Abstractions.ArchiveGate.IsArchivedItem(item.Id) || Jellyboost.Abstractions.ArchiveGate.HasArchivedFiles(item.Id))
+                        {
+                            continue;
+                        }
+
                         if (!item.CanDelete())
                         {
                             Logger.LogDebug("Item marked as non-removable, skipping: {Path}", item.Path ?? item.Name);

@@ -91,6 +91,12 @@ namespace MediaBrowser.Providers.Manager
             var itemOfType = (TItemType)item;
             var updateType = ItemUpdateType.None;
 
+            // JELLYBOOST: an automatic refresh (library scan) never looks at an archived file or next to it; a full refresh still runs the remote providers
+            if (refreshOptions.MetadataRefreshMode != MetadataRefreshMode.FullRefresh && !refreshOptions.ReplaceAllMetadata && Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path))
+            {
+                return updateType;
+            }
+
             var libraryOptions = LibraryManager.GetLibraryOptions(item);
             var isFirstRefresh = item.DateLastRefreshed == DateTime.MinValue;
             var hasRefreshedMetadata = true;
@@ -226,7 +232,7 @@ namespace MediaBrowser.Providers.Manager
                 // Save if changes were made, or it's never been saved before
                 if (refreshOptions.ForceSave || updateType > ItemUpdateType.None || isFirstRefresh || refreshOptions.ReplaceAllMetadata || requiresRefresh)
                 {
-                    if (item.IsFileProtocol)
+                    if (item.IsFileProtocol && !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path)) // JELLYBOOST: no stat on LTS
                     {
                         var file = TryGetFileSystemMetadata(item.Path, refreshOptions.DirectoryService);
                         if (file is not null)
@@ -338,7 +344,7 @@ namespace MediaBrowser.Providers.Manager
 
             // Cleanup extracted files if source file was modified
             var itemPath = item.Path;
-            if (!string.IsNullOrEmpty(itemPath))
+            if (!string.IsNullOrEmpty(itemPath) && !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(itemPath)) // JELLYBOOST: never stat LTS
             {
                 var info = FileSystem.GetFileSystemInfo(itemPath);
                 if (info.Exists && item.HasChanged(info.LastWriteTimeUtc))

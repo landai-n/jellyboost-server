@@ -49,6 +49,12 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets each user's last "Recommended for you" lists.</summary>
     public DbSet<DiscoverForYou> DiscoverForYou => Set<DiscoverForYou>();
 
+    /// <summary>Gets the archive inventory: one row per media file and the tier it is served from.</summary>
+    public DbSet<StorageTier> StorageTiers => Set<StorageTier>();
+
+    /// <summary>Gets the pending deletions of files on LTS, run by the mover when the disk is awake.</summary>
+    public DbSet<LtsDeleteRequest> LtsDeleteRequests => Set<LtsDeleteRequest>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

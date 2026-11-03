@@ -240,6 +240,7 @@ namespace MediaBrowser.MediaEncoding.Attachments
             MediaAttachment mediaAttachment,
             CancellationToken cancellationToken)
         {
+            Jellyboost.Abstractions.ArchivePaths.Resolve(mediaSource); // JELLYBOOST: read the file that is served now
             var attachmentPath = await ExtractAttachment(mediaSource.Path, mediaSource, mediaAttachment, cancellationToken)
                 .ConfigureAwait(false);
             return AsyncFile.OpenRead(attachmentPath);

@@ -101,7 +101,7 @@ public partial class AudioNormalizationTask : IScheduledTask
                 if (!a.NormalizationGain.HasValue && !a.LUFS.HasValue)
                 {
                     // Album gain
-                    var albumTracks = ((MusicAlbum)a).Tracks.Where(x => x.IsFileProtocol).ToList();
+                    var albumTracks = ((MusicAlbum)a).Tracks.Where(x => x.IsFileProtocol && !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(x.Path)).ToList(); // JELLYBOOST: archived files are never read by background work
 
                     // Skip albums that don't have multiple tracks, album gain is useless here
                     if (albumTracks.Count > 1)
@@ -170,7 +170,7 @@ public partial class AudioNormalizationTask : IScheduledTask
             var tracksComplete = 0;
             foreach (var t in tracks)
             {
-                if (!t.NormalizationGain.HasValue && !t.LUFS.HasValue && t.IsFileProtocol)
+                if (!t.NormalizationGain.HasValue && !t.LUFS.HasValue && t.IsFileProtocol && !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(t.Path)) // JELLYBOOST: archived files are never read by background work
                 {
                     t.LUFS = await CalculateLUFSAsync(
                         string.Format(CultureInfo.InvariantCulture, "-i \"{0}\"", t.Path.Replace("\"", "\\\"", StringComparison.Ordinal)),

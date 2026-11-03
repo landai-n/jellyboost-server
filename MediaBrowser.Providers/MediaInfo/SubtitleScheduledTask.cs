@@ -123,7 +123,7 @@ namespace MediaBrowser.Providers.MediaInfo
 
                     var videosByLanguage = _libraryManager.GetItemList(query);
 
-                    foreach (var video in videosByLanguage)
+                    foreach (var video in videosByLanguage.Where(v => !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(v.Path))) // JELLYBOOST: archived files are never read by background work
                     {
                         dict[video.Id] = video;
                     }

@@ -409,6 +409,11 @@ namespace MediaBrowser.Providers.Manager
                 return false;
             }
 
+            if (provider is ILocalImageProvider && Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path))
+            {
+                return false; // JELLYBOOST: no images next to an archived file
+            }
+
             if (includeDisabled || provider is ILocalImageProvider)
             {
                 return true;
@@ -467,6 +472,12 @@ namespace MediaBrowser.Providers.Manager
             bool forceEnableInternetMetadata)
         {
             if (!item.SupportsLocalMetadata && provider is ILocalMetadataProvider)
+            {
+                return false;
+            }
+
+            // JELLYBOOST: no sidecar reading and no ffprobe for an archived file
+            if ((provider is ILocalMetadataProvider || provider is ICustomMetadataProvider) && Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path))
             {
                 return false;
             }
@@ -729,6 +740,11 @@ namespace MediaBrowser.Providers.Manager
         private bool IsSaverEnabledForItem(IMetadataSaver saver, BaseItem item, LibraryOptions libraryOptions, ItemUpdateType updateType, bool includeDisabled)
         {
             var options = GetMetadataOptions(item);
+
+            if (Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path))
+            {
+                return false; // JELLYBOOST: no NFO or other saver output next to an archived file
+            }
 
             try
             {

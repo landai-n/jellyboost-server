@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Reflection;
 using Emby.Server.Implementations;
 using Emby.Server.Implementations.Session;
+using Jellyboost.Archive; // JELLYBOOST: Archive registration
+using Jellyboost.Discover; // JELLYBOOST: Discover registration
 using Jellyfin.Api.WebSocketListeners;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Drawing;
@@ -15,7 +17,6 @@ using Jellyfin.Server.Implementations.Extensions;
 using Jellyfin.Server.Implementations.Security;
 using Jellyfin.Server.Implementations.Trickplay;
 using Jellyfin.Server.Implementations.Users;
-using Jellyboost.Discover; // JELLYBOOST: Discover registration
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.BaseItemManager;
@@ -111,6 +112,8 @@ namespace Jellyfin.Server
 
             serviceCollection.AddJellyboostDiscover(); // JELLYBOOST: Discover feeds, clients, state and live WebSocket (src/Jellyboost.Discover)
 
+            serviceCollection.AddJellyboostArchive(); // JELLYBOOST: tiered storage inventory and mover (src/Jellyboost.Archive)
+
             base.RegisterServices(serviceCollection);
         }
 
@@ -130,6 +133,7 @@ namespace Jellyfin.Server
             yield return typeof(LiveTvManager).Assembly;
 
             yield return typeof(Jellyboost.Discover.DiscoverServiceCollectionExtensions).Assembly; // JELLYBOOST: Discover controller, scheduled tasks and settings
+            yield return typeof(Jellyboost.Archive.ArchiveServiceCollectionExtensions).Assembly; // JELLYBOOST: archive settings (jellyboost-archive)
         }
     }
 }

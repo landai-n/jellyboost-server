@@ -73,6 +73,8 @@
     <ProjectReference Include="..\src\Jellyfin.Database\Jellyfin.Database.Implementations\Jellyfin.Database.Implementations.csproj" />
     <!-- JELLYBOOST: Discover -->
     <ProjectReference Include="..\src\Jellyboost.Discover\Jellyboost.Discover.csproj" />
+    <!-- JELLYBOOST: Archive -->
+    <ProjectReference Include="..\src\Jellyboost.Archive\Jellyboost.Archive.csproj" />
   </ItemGroup>
 
   <ItemGroup>

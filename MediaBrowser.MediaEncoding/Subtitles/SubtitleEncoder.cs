@@ -137,6 +137,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
             var subtitleStream = mediaSource.MediaStreams
                .First(i => i.Type == MediaStreamType.Subtitle && i.Index == subtitleStreamIndex);
+            Jellyboost.Abstractions.ArchivePaths.Resolve(mediaSource); // JELLYBOOST: read the file that is served now
 
             var (stream, inputFormat) = await GetSubtitleStream(mediaSource, subtitleStream, cancellationToken)
                         .ConfigureAwait(false);
@@ -494,6 +495,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         /// <inheritdoc />
         public async Task ExtractAllExtractableSubtitles(MediaSourceInfo mediaSource, CancellationToken cancellationToken)
         {
+            Jellyboost.Abstractions.ArchivePaths.Resolve(mediaSource); // JELLYBOOST: read the file that is served now
             var locks = new List<IDisposable>();
             var extractableStreams = new List<MediaStream>();
 
@@ -964,6 +966,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         /// <inheritdoc />
         public async Task<string> GetSubtitleFileCharacterSet(MediaStream subtitleStream, string language, MediaSourceInfo mediaSource, CancellationToken cancellationToken)
         {
+            Jellyboost.Abstractions.ArchivePaths.Resolve(mediaSource, subtitleStream); // JELLYBOOST: read the file that is served now
             var subtitleCodec = subtitleStream.Codec;
             var path = subtitleStream.Path;
 
@@ -1015,6 +1018,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
         public async Task<string> GetSubtitleFilePath(MediaStream subtitleStream, MediaSourceInfo mediaSource, CancellationToken cancellationToken)
         {
+            Jellyboost.Abstractions.ArchivePaths.Resolve(mediaSource, subtitleStream); // JELLYBOOST: read the file that is served now
             var info = await GetReadableFile(mediaSource, subtitleStream, cancellationToken)
                 .ConfigureAwait(false);
             return info.Path;

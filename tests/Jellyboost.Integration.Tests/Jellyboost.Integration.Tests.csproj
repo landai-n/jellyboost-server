@@ -4,6 +4,8 @@
   <PropertyGroup>
     <RootNamespace>Jellyboost.Integration.Tests</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);SA1402;SA1649;SA1401</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Jellyfin.Server\Jellyfin.Server.csproj" />
+    <ProjectReference Include="..\..\src\Jellyboost.Archive\Jellyboost.Archive.csproj" />
+    <ProjectReference Include="..\..\src\Jellyboost.Data\Jellyboost.Data.csproj" />
     <!-- reuses JellyfinApplicationFactory and AuthHelper -->
     <ProjectReference Include="..\Jellyfin.Server.Integration.Tests\Jellyfin.Server.Integration.Tests.csproj" />
   </ItemGroup>

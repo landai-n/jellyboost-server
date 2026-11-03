@@ -416,9 +416,11 @@ namespace MediaBrowser.Controller.Entities
                     updateType |= ItemUpdateType.MetadataImport;
                 }
 
-                if (!LocalAlternateVersions.SequenceEqual(newVideo.LocalAlternateVersions, StringComparer.Ordinal))
+                // JELLYBOOST: alternate versions whose file is archived are not on STS but are still versions
+                var scannedAlternates = Jellyboost.Abstractions.ArchiveGate.KeepArchivedAlternates(LocalAlternateVersions, newVideo.LocalAlternateVersions, p => LibraryManager.GetNewItemId(p, typeof(Video)));
+                if (!LocalAlternateVersions.SequenceEqual(scannedAlternates, StringComparer.Ordinal))
                 {
-                    LocalAlternateVersions = newVideo.LocalAlternateVersions;
+                    LocalAlternateVersions = scannedAlternates;
                     updateType |= ItemUpdateType.MetadataImport;
                 }
 

@@ -95,6 +95,7 @@ public class ChapterImagesTask : IScheduledTask
             IsVirtualItem = false
         })
         .OfType<Video>()
+        .Where(v => !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(v.Path)) // JELLYBOOST: archived files are never read by background work
         .ToList();
 
         var numComplete = 0;

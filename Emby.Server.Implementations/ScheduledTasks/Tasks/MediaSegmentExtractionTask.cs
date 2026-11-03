@@ -89,7 +89,7 @@ public class MediaSegmentExtractionTask : IScheduledTask
 
                 var item = baseItems[i];
                 // Only local files supported
-                if (item.IsFileProtocol && File.Exists(item.Path))
+                if (item.IsFileProtocol && !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(item.Path) && File.Exists(item.Path)) // JELLYBOOST: archived files are never read by background work
                 {
                     var libraryOptions = _libraryManager.GetLibraryOptions(item);
                     await _mediaSegmentManager.RunSegmentPluginProviders(item, libraryOptions, false, cancellationToken).ConfigureAwait(false);

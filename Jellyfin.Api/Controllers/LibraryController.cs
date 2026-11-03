@@ -110,7 +110,8 @@ public class LibraryController : BaseJellyfinApiController
             return NotFound();
         }
 
-        return PhysicalFile(item.Path, MimeTypes.GetMimeType(item.Path), true);
+        var path = Jellyboost.Abstractions.ArchiveGate.ResolveServingPath(item.Id, item.Path); // JELLYBOOST: the file that is served now
+        return PhysicalFile(path, MimeTypes.GetMimeType(path), true);
     }
 
     /// <summary>
@@ -701,7 +702,7 @@ public class LibraryController : BaseJellyfinApiController
         // Quotes are valid in linux. They'll possibly cause issues here.
         var filename = Path.GetFileName(item.Path)?.Replace("\"", string.Empty, StringComparison.Ordinal);
 
-        var filePath = item.Path;
+        var filePath = Jellyboost.Abstractions.ArchiveGate.ResolveServingPath(item.Id, item.Path); // JELLYBOOST: the file that is served now
         if (item.IsFileProtocol)
         {
             // PhysicalFile does not work well with symlinks at the moment.

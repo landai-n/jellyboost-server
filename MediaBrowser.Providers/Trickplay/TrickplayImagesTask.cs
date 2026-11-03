@@ -90,7 +90,7 @@ public class TrickplayImagesTask : IScheduledTask
         while (startIndex < numberOfVideos)
         {
             query.StartIndex = startIndex;
-            var videos = _libraryManager.GetItemList(query).OfType<Video>();
+            var videos = _libraryManager.GetItemList(query).OfType<Video>().Where(v => !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(v.Path)); // JELLYBOOST: archived files are never read by background work
 
             foreach (var video in videos)
             {

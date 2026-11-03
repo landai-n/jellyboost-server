@@ -7344,6 +7344,12 @@ namespace MediaBrowser.Controller.MediaEncoding
                 protocol = mediaSource.EncoderProtocol.Value;
             }
 
+            // JELLYBOOST: re-resolve the file from the archive inventory on every request, whatever path the client cached
+            if (protocol == MediaProtocol.File && Guid.TryParse(mediaSource.Id, out var jellyboostSourceId))
+            {
+                path = Jellyboost.Abstractions.ArchiveGate.ResolveServingPath(jellyboostSourceId, path);
+            }
+
             state.MediaPath = path;
             state.InputProtocol = protocol;
             state.InputContainer = mediaSource.Container;

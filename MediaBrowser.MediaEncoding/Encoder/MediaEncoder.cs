@@ -414,6 +414,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// <inheritdoc />
         public Task<MediaInfo> GetMediaInfo(MediaInfoRequest request, CancellationToken cancellationToken)
         {
+            Jellyboost.Abstractions.ArchiveGate.ThrowIfArchived(request.MediaSource.Path); // JELLYBOOST: defence in depth, never probe LTS
             var extractChapters = request.MediaType == DlnaProfileType.Video && request.ExtractChapters;
             var extraArgs = GetExtraArguments(request);
 
@@ -623,6 +624,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             ImageFormat? targetFormat,
             CancellationToken cancellationToken)
         {
+            Jellyboost.Abstractions.ArchiveGate.ThrowIfArchived(inputFile); // JELLYBOOST: defence in depth, never extract from LTS
             var inputArgument = GetInputPathArgument(inputFile, mediaSource);
 
             if (!isAudio)

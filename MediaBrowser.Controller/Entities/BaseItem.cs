@@ -1307,7 +1307,8 @@ namespace MediaBrowser.Controller.Entities
         {
             var requiresSave = false;
 
-            if (SupportsOwnedItems)
+            // JELLYBOOST: no extras/owned-item discovery next to an archived file
+            if (SupportsOwnedItems && !Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(Path))
             {
                 try
                 {
@@ -1455,7 +1456,7 @@ namespace MediaBrowser.Controller.Entities
 
         public virtual bool RequiresRefresh()
         {
-            if (string.IsNullOrEmpty(Path) || DateModified == DateTime.MinValue)
+            if (string.IsNullOrEmpty(Path) || DateModified == DateTime.MinValue || Jellyboost.Abstractions.ArchiveGate.IsArchivedPath(Path)) // JELLYBOOST: never stat LTS
             {
                 return false;
             }
