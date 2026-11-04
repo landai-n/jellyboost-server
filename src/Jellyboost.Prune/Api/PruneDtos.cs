@@ -18,6 +18,12 @@ public class JellyboostPruneNotice
     /// <summary>Gets or sets the title (a season: "Series S01").</summary>
     public string Title { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the name of the series of a season, when the library still has it.</summary>
+    public string? SeriesName { get; set; }
+
+    /// <summary>Gets or sets the number of a season, when the library still has it.</summary>
+    public int? SeasonNumber { get; set; }
+
     /// <summary>Gets or sets the size of the files in bytes.</summary>
     public long Bytes { get; set; }
 

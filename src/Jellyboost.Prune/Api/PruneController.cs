@@ -1,6 +1,8 @@
 using System.Net.Mime;
 using Jellyboost.Data.Entities;
 using Jellyfin.Extensions.Json;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -22,12 +24,15 @@ public class PruneController : ControllerBase
     private const string AdministratorRole = "Administrator";
 
     private readonly PruneService _service;
+    private readonly ILibraryManager _libraryManager;
 
     /// <summary>Initializes a new instance of the <see cref="PruneController"/> class.</summary>
     /// <param name="service">The pruning service.</param>
-    public PruneController(PruneService service)
+    /// <param name="libraryManager">The library manager (names of seasons).</param>
+    public PruneController(PruneService service, ILibraryManager libraryManager)
     {
         _service = service;
+        _libraryManager = libraryManager;
     }
 
     private bool IsAdministrator => User.IsInRole(AdministratorRole);
@@ -69,6 +74,12 @@ public class PruneController : ControllerBase
         if (UserId is not { } userId || !_service.CanKeep(userId, IsAdministrator))
         {
             return Forbid();
+        }
+
+        // nobody keeps what they cannot see (an administrator sees everything)
+        if (!IsAdministrator && (await _service.GetVisibleNoticesAsync(userId, HttpContext.RequestAborted).ConfigureAwait(false)).All(n => n.Id != noticeId))
+        {
+            return NotFound();
         }
 
         var result = await _service.KeepAsync(noticeId, userId, HttpContext.RequestAborted).ConfigureAwait(false);
@@ -205,8 +216,10 @@ public class PruneController : ControllerBase
         Detail = u.Detail,
     };
 
-    private static JellyboostPruneNotice Map(PruneNotice n, DateTime now, bool canKeep, bool admin) => new()
+    private JellyboostPruneNotice Map(PruneNotice n, DateTime now, bool canKeep, bool admin) => new()
     {
+        SeriesName = n.Kind == "season" ? (_libraryManager.GetItemById(n.ItemId) as Season)?.SeriesName : null,
+        SeasonNumber = n.Kind == "season" ? (_libraryManager.GetItemById(n.ItemId) as Season)?.IndexNumber : null,
         Id = n.Id,
         Kind = n.Kind,
         ItemId = n.ItemId,

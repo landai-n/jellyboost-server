@@ -157,6 +157,26 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
     }
 
     [Fact]
+    public async Task SwitchedOff_WithdrawsWhatWasAnnounced()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-switch", ["S1 (2001)", "S2 (2002)", "S3 (2003)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        await Prune.RunAsync(false, CancellationToken.None);
+        Assert.NotEmpty(await Notices.PendingAsync(CancellationToken.None));
+
+        SetConfig(c => c.Enabled = false);
+        var off = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+
+        Assert.False(off.Ran);
+        Assert.True(off.Withdrawn > 0);
+        Assert.Empty(await Notices.PendingAsync(CancellationToken.None));
+        Assert.All(await Notices.AllAsync(CancellationToken.None), n => Assert.Equal("disabled", n.Reason));
+        Assert.All(movies, m => Assert.True(File.Exists(m.Path)));
+    }
+
+    [Fact]
     public async Task Hysteresis_AnnouncedBytesCountAsFreed_NoStartBetweenTheMarks_RecoveryWithdraws()
     {
         var movies = await MakeMoviesAsync("pr-mv-hyst", ["H1 (2001)", "H2 (2002)", "H3 (2003)", "H4 (2004)", "H5 (2005)", "H6 (2006)", "H7 (2007)", "H8 (2008)"]);

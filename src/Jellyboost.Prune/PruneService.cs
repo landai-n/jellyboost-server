@@ -192,12 +192,20 @@ public sealed class PruneService : IDisposable
         try
         {
             var settings = GetSettings();
+            var now = at ?? DateTime.UtcNow;
             if (!settings.Enabled)
             {
-                return new PruneRunResult(false, null, 0, 0, 0, 0, 0, 0, false);
+                // switched off with titles announced: nobody should keep counting down to something that will not happen
+                var withdrawnOff = 0;
+                foreach (var notice in await _notices.PendingAsync(ct).ConfigureAwait(false))
+                {
+                    await WithdrawAsync(notice, "disabled", now, ct).ConfigureAwait(false);
+                    withdrawnOff++;
+                }
+
+                return new PruneRunResult(false, null, 0, withdrawnOff, 0, 0, 0, 0, false);
             }
 
-            var now = at ?? DateTime.UtcNow;
             if (_libraryManager.IsScanRunning)
             {
                 return Blocked("scan-running");
