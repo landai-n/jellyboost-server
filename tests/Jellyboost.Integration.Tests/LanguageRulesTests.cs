@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Jellyboost.Languages;
+using Jellyboost.Languages.Tmdb;
 using MediaBrowser.Model.Configuration;
 using Xunit;
 
@@ -57,4 +59,29 @@ public sealed class LanguageRulesTests
     [InlineData("The Episode", false)]
     [InlineData("Pilot", false)]
     public void PlaceholderEpisodeName(string? name, bool expected) => Assert.Equal(expected, TranslationFetcher.IsPlaceholderEpisodeName(name));
+
+    [Fact]
+    public void OriginalTitleFillsItsLanguage()
+    {
+        // TMDB's answer for "Mon garçon" (451646): the French title is empty, being the original one
+        const string Json = """
+            {"original_language":"fr","original_title":"Mon garçon","translations":{"translations":[
+              {"iso_639_1":"en","iso_3166_1":"US","data":{"title":"My Son","overview":"The story of a busy man."}},
+              {"iso_639_1":"fr","iso_3166_1":"FR","data":{"title":"","overview":"Passionné par son métier, Julien voyage."}}]}}
+            """;
+        var translations = TmdbTranslationClient.Map(JsonSerializer.Deserialize<TmdbTranslationClient.DetailsBody>(Json)!);
+        Assert.Equal("Mon garçon", translations.Single(t => t.Tag == "fr-FR").Title);
+        Assert.Equal("My Son", translations.Single(t => t.Tag == "en-US").Title);
+    }
+
+    [Fact]
+    public void OriginalTitleWithoutTranslationInItsLanguage()
+    {
+        const string Json = """
+            {"original_language":"fr","original_name":"Dix pour cent","translations":{"translations":[
+              {"iso_639_1":"en","iso_3166_1":"US","data":{"name":"Call My Agent!"}}]}}
+            """;
+        var translations = TmdbTranslationClient.Map(JsonSerializer.Deserialize<TmdbTranslationClient.DetailsBody>(Json)!);
+        Assert.Equal("Dix pour cent", translations.Single(t => t.Tag == "fr").Title);
+    }
 }
