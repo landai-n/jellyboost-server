@@ -77,6 +77,23 @@ public sealed class MoverDeferredException : Exception
         : base(message)
     {
     }
+
+    /// <summary>Initializes a new instance of the <see cref="MoverDeferredException"/> class for a lack of space.</summary>
+    /// <param name="message">Why.</param>
+    /// <param name="reason">The job's defer reason, <see cref="ArchiveJob.DeferLtsSpace"/> or <see cref="ArchiveJob.DeferStsSpace"/>.</param>
+    /// <param name="bytesNeeded">The bytes the move needs; 0 if unknown.</param>
+    public MoverDeferredException(string message, string reason, long bytesNeeded)
+        : base(message)
+    {
+        Reason = reason;
+        BytesNeeded = bytesNeeded;
+    }
+
+    /// <summary>Gets the defer reason recorded on the job, if any.</summary>
+    public string? Reason { get; }
+
+    /// <summary>Gets the bytes the move needs; 0 if unknown.</summary>
+    public long BytesNeeded { get; }
 }
 
 /// <summary>A destination file exists and differs; an admin must pick keep-source or keep-destination.</summary>
@@ -287,8 +304,13 @@ public sealed class ArchiveMover
         }
         catch (MoverDeferredException ex)
         {
-            _logger.LogWarning("Job {Job} ({Title}) deferred: {Reason}", job.Id, job.Title, ex.Message);
-            await _store.CompleteAsync(job.Id, ArchiveJob.Queued, ex.Message, DateTime.UtcNow + _options.DeferralDelay, false, CancellationToken.None).ConfigureAwait(false);
+            await DeferAsync(job, ex.Message, ex.Reason, ex.BytesNeeded).ConfigureAwait(false);
+        }
+        catch (IOException ex) when (ArchiveDiskFull.IsDiskFull(ex))
+        {
+            // the disk filled during the copy (the partial file is already gone): wait for room like a refusal up front, no failure counted
+            var onLts = job.Kind == ArchiveJob.KindArchive;
+            await DeferAsync(job, "The " + (onLts ? "archive" : "library") + " disk ran out of space during the copy", onLts ? ArchiveJob.DeferLtsSpace : ArchiveJob.DeferStsSpace, 0).ConfigureAwait(false);
         }
         catch (MoverConflictException ex)
         {
@@ -310,6 +332,7 @@ public sealed class ArchiveMover
                     }
 
                     j.Attempts = attempts;
+                    j.DeferReason = null;
                     j.LastError = ex.Message;
                     j.State = give ? ArchiveJob.Failed : ArchiveJob.Queued;
                     j.NextAttemptAt = give ? null : DateTime.UtcNow + TimeSpan.FromTicks(_options.RetryBackoff.Ticks * (1L << Math.Min(attempts - 1, 10)));
@@ -322,6 +345,32 @@ public sealed class ArchiveMover
             _currentJob = Guid.Empty;
             _store.UnregisterRunning(job.Id);
         }
+    }
+
+    private async Task DeferAsync(ArchiveJob job, string message, string? reason, long bytesNeeded)
+    {
+        _logger.LogWarning("Job {Job} ({Title}) deferred: {Reason}", job.Id, job.Title, message);
+        await _store.UpdateAsync(
+            job.Id,
+            j =>
+            {
+                if (j.State == ArchiveJob.Cancelled)
+                {
+                    return;
+                }
+
+                j.State = ArchiveJob.Queued;
+                j.LastError = message;
+                j.NextAttemptAt = DateTime.UtcNow + _options.DeferralDelay;
+                j.Conflict = false;
+                j.DeferReason = reason;
+                j.BytesDone = 0;
+                if (bytesNeeded > 0)
+                {
+                    j.BytesTotal = bytesNeeded;
+                }
+            },
+            CancellationToken.None).ConfigureAwait(false);
     }
 
     // ------------------------------------------------------------------ archive
@@ -363,7 +412,7 @@ public sealed class ArchiveMover
         var total = bytes + sidecars.Sum(s => new FileInfo(s.Sts).Length);
         if (_disk.GetFreeBytes(_inventory.LtsPrefix) < total + _options.LtsFreeSpaceMarginBytes)
         {
-            throw new MoverDeferredException("Not enough free space on LTS for " + Path.GetFileName(stsPath));
+            throw new MoverDeferredException("Not enough free space on LTS for " + Path.GetFileName(stsPath), ArchiveJob.DeferLtsSpace, total);
         }
 
         foreach (var itemId in request.ItemIds)
@@ -508,7 +557,7 @@ public sealed class ArchiveMover
         if (_disk.GetFreeBytes(stsDir) < total + _options.StsFreeSpaceMarginBytes)
         {
             // play still works from LTS; the restore waits and an admin sees the reason on the job
-            throw new MoverDeferredException("Not enough free space on STS to restore " + Path.GetFileName(row.StsPath));
+            throw new MoverDeferredException("Not enough free space on STS to restore " + Path.GetFileName(row.StsPath), ArchiveJob.DeferStsSpace, total);
         }
 
         await PointAsync(MoverPoints.RestoreStart, job, fileId, 0, cancellationToken).ConfigureAwait(false);

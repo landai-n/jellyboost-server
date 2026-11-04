@@ -60,6 +60,12 @@ public class ArchiveJob
     /// <summary>Priority of a policy archive (lowest).</summary>
     public const int PriorityPolicy = 100;
 
+    /// <summary>Defer reason: the archive disk (LTS) has no room for the copy; retried later, not a failure.</summary>
+    public const string DeferLtsSpace = "lts-space";
+
+    /// <summary>Defer reason: the library disk (STS) has no room for the restore; retried later, not a failure.</summary>
+    public const string DeferStsSpace = "sts-space";
+
     /// <summary>Gets the priority of an origin.</summary>
     /// <param name="origin">The origin.</param>
     /// <returns>The priority.</returns>
@@ -124,6 +130,9 @@ public class ArchiveJob
 
     /// <summary>Gets or sets the last error or deferral reason.</summary>
     public string? LastError { get; set; }
+
+    /// <summary>Gets or sets why a queued job is held back without having failed (<see cref="DeferLtsSpace"/>, <see cref="DeferStsSpace"/>); null otherwise. Cleared when the job runs again.</summary>
+    public string? DeferReason { get; set; }
 
     /// <summary>Gets or sets a value indicating whether the job failed on a destination conflict an admin must resolve.</summary>
     public bool Conflict { get; set; }

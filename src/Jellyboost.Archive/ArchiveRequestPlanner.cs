@@ -187,7 +187,7 @@ public sealed class ArchiveRequestPlanner
                     UserId = userId,
                     Resolution = resolution,
                     StartPaused = startPaused?.Contains(file.FileId) == true,
-                    Bytes = row?.Bytes ?? 0,
+                    Bytes = row?.Bytes is > 0 and var known ? known : _libraryManager.GetItemById(file.ItemId)?.Size ?? 0, // database only: the policy budgets LTS space with it
                 },
                 cancellationToken).ConfigureAwait(false);
             outcomes.Add(new PlannedOutcome(file, result.Kind == EnqueueKind.Created ? "queued" : "merged", result.Job));

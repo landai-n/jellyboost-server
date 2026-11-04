@@ -58,6 +58,9 @@ public class JellyboostArchiveJob
     /// <summary>Gets or sets the last error or deferral reason.</summary>
     public string? LastError { get; set; }
 
+    /// <summary>Gets or sets why a queued job is held back without having failed: <c>lts-space</c> (the archive disk is full) or <c>sts-space</c> (the library disk is); null otherwise.</summary>
+    public string? DeferReason { get; set; }
+
     /// <summary>Gets or sets a value indicating whether an admin must resolve a destination conflict.</summary>
     public bool Conflict { get; set; }
 
@@ -125,6 +128,25 @@ public class JellyboostArchiveStatus
 
     /// <summary>Gets or sets what an administrator should look at (for instance a new file next to an archived one).</summary>
     public IReadOnlyList<JellyboostArchiveWarning> Warnings { get; set; } = [];
+
+    /// <summary>Gets or sets a value indicating whether archive jobs are waiting for room on the archive disk and it still has less than they need.</summary>
+    public bool LtsFull { get; set; }
+
+    /// <summary>Gets or sets the archive jobs waiting for room on the archive disk; null when none wait.</summary>
+    public JellyboostArchiveWaitingForSpace? WaitingForSpace { get; set; }
+}
+
+/// <summary>Archive jobs that wait because the archive disk has no room.</summary>
+public class JellyboostArchiveWaitingForSpace
+{
+    /// <summary>Gets or sets the number of queued archive jobs deferred for space.</summary>
+    public int Jobs { get; set; }
+
+    /// <summary>Gets or sets the bytes those jobs need.</summary>
+    public long BytesNeeded { get; set; }
+
+    /// <summary>Gets or sets the bytes free on the archive disk beyond the safety margin; null when unknown.</summary>
+    public long? FreeBytes { get; set; }
 }
 
 /// <summary>A condition of the archive that needs a human decision.</summary>
@@ -253,7 +275,7 @@ public class JellyboostArchivePolicyItem
 
     /// <summary>
     /// Gets or sets the reason. A candidate: never-played or idle. An excluded item: moving, job-active, favorite, favorite-season,
-    /// favorite-series, in-progress, next-up, request, too-new, recently-played, recently-accessed, free-space-ok or free-space-unknown.
+    /// favorite-series, in-progress, next-up, request, too-new, recently-played, recently-accessed, free-space-ok, free-space-unknown, lts-full (the archive disk has no room; the detail is the bytes needed and the bytes available, separated by a slash) or lts-space-unknown.
     /// </summary>
     public string Reason { get; set; } = string.Empty;
 

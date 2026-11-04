@@ -63,7 +63,7 @@ public sealed record PolicyRunResult(bool Ran, PolicyEvaluation Evaluation, int 
 /// that nobody played recently and that nobody is waiting to watch. It only reads the library database, the user data
 /// and the inventory; it never touches the archive disk.
 /// </summary>
-public sealed class ArchivePolicy : IDisposable
+public sealed partial class ArchivePolicy : IDisposable
 {
     // Jellyfin keeps unmatched user data under this id
     private static readonly Guid PlaceholderId = Guid.Parse("00000000-0000-0000-0000-000000000001");
@@ -77,6 +77,7 @@ public sealed class ArchivePolicy : IDisposable
     private readonly ArchiveJobStore _store;
     private readonly ArchiveRequestPlanner _planner;
     private readonly IArchiveDiskInfo _disk;
+    private readonly ArchiveOptions _options;
     private readonly IEnumerable<IArchiveWatchlistSource> _watchlists;
     private readonly ILogger<ArchivePolicy> _logger;
     private readonly SemaphoreSlim _runGate = new(1, 1);
@@ -93,6 +94,7 @@ public sealed class ArchivePolicy : IDisposable
     /// <param name="store">The job store.</param>
     /// <param name="planner">The planner.</param>
     /// <param name="disk">The disk info.</param>
+    /// <param name="options">The archive options (the LTS free-space margin).</param>
     /// <param name="watchlists">The optional watchlist sources (Discover requests).</param>
     /// <param name="logger">The logger.</param>
     public ArchivePolicy(
@@ -105,6 +107,7 @@ public sealed class ArchivePolicy : IDisposable
         ArchiveJobStore store,
         ArchiveRequestPlanner planner,
         IArchiveDiskInfo disk,
+        ArchiveOptions options,
         IEnumerable<IArchiveWatchlistSource> watchlists,
         ILogger<ArchivePolicy> logger)
     {
@@ -117,6 +120,7 @@ public sealed class ArchivePolicy : IDisposable
         _store = store;
         _planner = planner;
         _disk = disk;
+        _options = options;
         _watchlists = watchlists;
         _logger = logger;
     }
@@ -257,6 +261,7 @@ public sealed class ArchivePolicy : IDisposable
         }
 
         var selected = settings.UntilFree ? SelectUntilFree(eligible, settings, activeJobs, excluded) : eligible;
+        selected = FitLtsBudget(selected, activeJobs, excluded);
         var candidates = selected.Select(w => ToUnit(w.Unit, w.Files, w.Bytes, w.Reason, w.Detail)).ToList();
         _logger.LogDebug("Archive policy evaluated: {Candidates} candidate(s), {Excluded} excluded, {Archived} already archived", candidates.Count, excluded.Count, alreadyArchived);
         return new PolicyEvaluation(settings, now, candidates, excluded, alreadyArchived);

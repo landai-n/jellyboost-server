@@ -299,6 +299,7 @@ public sealed class ArchiveJobStore : IDisposable
                         job.StartedAt = now;
                         job.UpdatedAt = now;
                         job.BytesDone = 0;
+                        job.DeferReason = null;
                         claimed = job;
                     }
                 }
@@ -393,6 +394,7 @@ public sealed class ArchiveJobStore : IDisposable
                 j.LastError = error;
                 j.NextAttemptAt = nextAttempt;
                 j.Conflict = conflict;
+                j.DeferReason = null;
                 if (state is ArchiveJob.Done or ArchiveJob.Failed)
                 {
                     j.FinishedAt = DateTime.UtcNow;
