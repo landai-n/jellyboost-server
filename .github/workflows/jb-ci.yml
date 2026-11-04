@@ -2,7 +2,8 @@ name: Jellyboost CI
 
 on:
   # Only for the biweekly upstream sync (upstream-sync.yml): the sync/<tag> PR and the canary/<date> branches.
-  # Releases and one-off checks: run it by hand (workflow_dispatch), on a tag ref to publish that image version.
+  # Everyday releases use jb-build.yml (build and push only). Run this one by hand on a tag ref for a fully
+  # checked image (`full: true` runs every check whatever changed).
   push:
     branches:
       - "canary/**"
