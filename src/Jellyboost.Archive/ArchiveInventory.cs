@@ -31,6 +31,7 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
     private readonly ConcurrentDictionary<Guid, Entry> _byItem = new();
     private readonly ConcurrentDictionary<string, PathRef> _byPath = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Entry>> _byFolder = new();
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, Entry>> _byDirectory = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, int> _archivedPerFolder = new();
     private readonly ConcurrentDictionary<Guid, byte> _moving = new();
 
@@ -168,6 +169,12 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
     /// <returns>A copy of the row, or null.</returns>
     public StorageTier? GetByPath(string path) => _byPath.TryGetValue(path, out var r) ? r.Entry.Row.Clone() : null;
 
+    /// <summary>Gets the rows whose STS file lives directly in a directory (a season folder, a movie folder).</summary>
+    /// <param name="directory">The directory, as <see cref="Path.GetDirectoryName(string)"/> yields it for the STS path.</param>
+    /// <returns>Copies of the rows.</returns>
+    public IReadOnlyList<StorageTier> GetByStsDirectory(string directory)
+        => _byDirectory.TryGetValue(directory, out var files) ? files.Values.Select(e => e.Row.Clone()).ToArray() : [];
+
     /// <summary>Gets the rows below a series.</summary>
     /// <param name="seriesId">The series id.</param>
     /// <returns>Copies of the rows.</returns>
@@ -209,6 +216,7 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
                 _byItem.Clear();
                 _byPath.Clear();
                 _byFolder.Clear();
+                _byDirectory.Clear();
                 _archivedPerFolder.Clear();
                 foreach (var row in rows)
                 {
@@ -289,6 +297,46 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
             }
 
             Unindex(fileId);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Deletes the row of a file that is gone from STS, if <paramref name="isStale"/> still holds under the write lock and the
+    /// mover is not working on the file. Only STS rows qualify. An LTS path an STS row still names (a leftover) is queued for
+    /// deletion, never stat'ed; deletes already queued for the file stay, they are the cleanup of its drained LTS copy.
+    /// </summary>
+    /// <param name="fileId">The file id.</param>
+    /// <param name="isStale">Decides, on the current row, whether it is stale (looks at STS only).</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The row removed, or null when it was not (or no longer) removable.</returns>
+    public async Task<StorageTier?> RemoveIfStaleAsync(Guid fileId, Func<StorageTier, bool> isStale, CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!_byFile.TryGetValue(fileId, out var e) || e.Row.Tier != StorageTier.Sts || _moving.ContainsKey(fileId) || !isStale(e.Row))
+            {
+                return null;
+            }
+
+            var context = _database.CreateContext();
+            await using (context.ConfigureAwait(false))
+            {
+                foreach (var lts in e.Sidecars.Select(s => s.Lts).Append(e.Row.LtsPath).Where(p => !string.IsNullOrEmpty(p)))
+                {
+                    context.LtsDeleteRequests.Add(NewDelete(fileId, lts, "stale", 0));
+                }
+
+                await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                await context.StorageTiers.Where(r => r.FileId.Equals(fileId)).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            Unindex(fileId);
+            return e.Row.Clone();
         }
         finally
         {
@@ -456,6 +504,11 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
 
             AddPath(row.StsPath, entry, -1);
             AddPath(row.LtsPath, entry, -1);
+            if (Path.GetDirectoryName(row.StsPath) is { Length: > 0 } dir)
+            {
+                _byDirectory.GetOrAdd(dir, _ => new())[row.FileId] = entry;
+            }
+
             for (var i = 0; i < entry.Sidecars.Length; i++)
             {
                 AddPath(entry.Sidecars[i].Sts, entry, i);
@@ -500,6 +553,11 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
                 {
                     _byPath.TryRemove(p, out _);
                 }
+            }
+
+            if (Path.GetDirectoryName(old.Row.StsPath) is { Length: > 0 } oldDir && _byDirectory.TryGetValue(oldDir, out var inDir))
+            {
+                inDir.TryRemove(fileId, out _);
             }
 
             foreach (var folder in new[] { old.Row.SeriesId, old.Row.SeasonId })

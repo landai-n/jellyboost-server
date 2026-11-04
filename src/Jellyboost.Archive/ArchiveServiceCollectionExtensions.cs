@@ -35,11 +35,13 @@ public static class ArchiveServiceCollectionExtensions
         services.TryAddSingleton<ArchivePolicy>();
         services.TryAddSingleton<ArchiveMover>();
         services.TryAddSingleton<ArchiveService>();
+        services.TryAddSingleton<ArchiveReconciler>();
         services.TryAddSingleton<ArchiveWorker>();
         services.TryAddSingleton<ArchiveTriggers>();
         services.AddHostedService<ArchiveStartup>();
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveWorker>());
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveTriggers>());
+        services.AddHostedService(sp => sp.GetRequiredService<ArchiveReconciler>());
         return services;
     }
 }

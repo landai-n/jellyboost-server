@@ -59,6 +59,9 @@ public sealed class ArchiveOptions
     /// <summary>Gets or sets the age after which the leak sweep drops a transcode reader no session explains.</summary>
     public TimeSpan ReaderLeakAge { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>Gets or sets how often the maintenance pass re-checks the inventory against the library disk (stale rows of upgraded files).</summary>
+    public TimeSpan ReconcileInterval { get; set; } = TimeSpan.FromMinutes(30);
+
     /// <summary>Gets a value indicating whether the archive is configured.</summary>
     public bool Enabled => !string.IsNullOrWhiteSpace(LtsRoot);
 

@@ -122,6 +122,28 @@ public class JellyboostArchiveStatus
 
     /// <summary>Gets or sets the number of files being read right now.</summary>
     public int ActiveReaders { get; set; }
+
+    /// <summary>Gets or sets what an administrator should look at (for instance a new file next to an archived one).</summary>
+    public IReadOnlyList<JellyboostArchiveWarning> Warnings { get; set; } = [];
+}
+
+/// <summary>A condition of the archive that needs a human decision.</summary>
+public class JellyboostArchiveWarning
+{
+    /// <summary>Gets or sets the short code, for instance <c>upgrade-while-archived</c>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the file (inventory id) the warning is about.</summary>
+    public Guid FileId { get; set; }
+
+    /// <summary>Gets or sets the path that caused it.</summary>
+    public string Path { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets what happened and what was (not) done.</summary>
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets when it was first noticed (UTC).</summary>
+    public DateTime At { get; set; }
 }
 
 /// <summary>What an archive or restore request did.</summary>

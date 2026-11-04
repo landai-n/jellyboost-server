@@ -16,6 +16,7 @@ public sealed class ArchiveWorker : BackgroundService
     private readonly ArchiveInventory _inventory;
     private readonly ArchiveJobStore _store;
     private readonly ArchiveMover _mover;
+    private readonly ArchiveReconciler _reconciler;
     private readonly FileReaderRegistry _readers;
     private readonly ISessionManager _sessions;
     private readonly ArchiveOptions _options;
@@ -31,6 +32,7 @@ public sealed class ArchiveWorker : BackgroundService
     /// <param name="inventory">The inventory.</param>
     /// <param name="store">The job store.</param>
     /// <param name="mover">The mover.</param>
+    /// <param name="reconciler">The reconciler.</param>
     /// <param name="readers">The reader registry.</param>
     /// <param name="sessions">The session manager.</param>
     /// <param name="options">The options.</param>
@@ -39,6 +41,7 @@ public sealed class ArchiveWorker : BackgroundService
         ArchiveInventory inventory,
         ArchiveJobStore store,
         ArchiveMover mover,
+        ArchiveReconciler reconciler,
         FileReaderRegistry readers,
         ISessionManager sessions,
         ArchiveOptions options,
@@ -47,6 +50,7 @@ public sealed class ArchiveWorker : BackgroundService
         _inventory = inventory;
         _store = store;
         _mover = mover;
+        _reconciler = reconciler;
         _readers = readers;
         _sessions = sessions;
         _options = options;
@@ -109,7 +113,7 @@ public sealed class ArchiveWorker : BackgroundService
         }
     }
 
-    /// <summary>Runs one maintenance pass: drains, deferred deletes, arr retries, leak sweep. Callable by tests.</summary>
+    /// <summary>Runs one maintenance pass: drains, deferred deletes, stale inventory rows, arr retries, leak sweep. Callable by tests.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     public async Task MaintenanceAsync(CancellationToken cancellationToken)
@@ -119,6 +123,7 @@ public sealed class ArchiveWorker : BackgroundService
         {
             await _mover.DrainPendingAsync().ConfigureAwait(false);
             await _mover.RunDeferredDeletesAsync(cancellationToken).ConfigureAwait(false);
+            await _reconciler.RunIfDueAsync(cancellationToken).ConfigureAwait(false); // before the arr retries: a dead row has nothing to re-monitor
             await _mover.ReconcileArrAsync(cancellationToken).ConfigureAwait(false);
             SweepLeakedReaders();
         }

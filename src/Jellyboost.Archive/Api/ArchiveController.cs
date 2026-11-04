@@ -27,6 +27,7 @@ public class ArchiveController : ControllerBase
     private readonly IArchiveDiskInfo _disk;
     private readonly ILibraryManager _libraryManager;
     private readonly ArchivePolicy _policy;
+    private readonly ArchiveReconciler _reconciler;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ArchiveController"/> class.
@@ -39,6 +40,7 @@ public class ArchiveController : ControllerBase
     /// <param name="disk">The disk info.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="policy">The automatic archiving policy.</param>
+    /// <param name="reconciler">The inventory reconciler.</param>
     public ArchiveController(
         ArchiveInventory inventory,
         ArchiveJobStore store,
@@ -47,7 +49,8 @@ public class ArchiveController : ControllerBase
         FileReaderRegistry readers,
         IArchiveDiskInfo disk,
         ILibraryManager libraryManager,
-        ArchivePolicy policy)
+        ArchivePolicy policy,
+        ArchiveReconciler reconciler)
     {
         _inventory = inventory;
         _store = store;
@@ -57,6 +60,7 @@ public class ArchiveController : ControllerBase
         _disk = disk;
         _libraryManager = libraryManager;
         _policy = policy;
+        _reconciler = reconciler;
     }
 
     /// <summary>Gets the state of the archive: space, file and job counts, the current job and whether the mover is throttled.</summary>
@@ -113,6 +117,7 @@ public class ArchiveController : ControllerBase
         status.LtsAwake = _mover.IsLtsAwake();
         status.PendingLtsDeletes = (await _inventory.GetPendingLtsDeletesAsync(HttpContext.RequestAborted).ConfigureAwait(false)).Count;
         status.ActiveReaders = _readers.Total;
+        status.Warnings = _reconciler.Warnings.Select(w => new JellyboostArchiveWarning { Kind = w.Kind, FileId = w.FileId, Path = w.Path, Message = w.Message, At = w.At }).ToArray();
         return status;
     }
 
