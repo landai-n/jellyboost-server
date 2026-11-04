@@ -61,6 +61,12 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets the manual "mark as played" records, so the archive policy can tell them from real plays.</summary>
     public DbSet<PlayedMark> PlayedMarks => Set<PlayedMark>();
 
+    /// <summary>Gets the searches for a better version that wait for their files to be ready.</summary>
+    public DbSet<ReleasesPendingSearch> ReleasesPendingSearches => Set<ReleasesPendingSearch>();
+
+    /// <summary>Gets the cached original languages of titles, as the arrs say them.</summary>
+    public DbSet<ReleasesTitleLanguage> ReleasesTitleLanguages => Set<ReleasesTitleLanguage>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

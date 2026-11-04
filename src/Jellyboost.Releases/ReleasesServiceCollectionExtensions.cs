@@ -45,6 +45,12 @@ public static class ReleasesServiceCollectionExtensions
         });
         services.TryAddSingleton<IReleasesClient, ReleasesClient>();
         services.TryAddSingleton<IReleasesFileSource, InventoryReleasesFileSource>();
+        services.TryAddSingleton<ReleasesPreparationOptions>();
+        services.TryAddSingleton<ITitleLanguageSource, TitleLanguageCache>();
+        services.TryAddSingleton<ILocalTierSource, LocalTierSource>();
+        services.TryAddSingleton<ReleasesPreparationService>();
+        services.TryAddSingleton<IReleasesPreparation>(sp => sp.GetRequiredService<ReleasesPreparationService>());
+        services.AddHostedService(sp => sp.GetRequiredService<ReleasesPreparationService>());
         services.TryAddSingleton<ReleasesService>();
         return services;
     }

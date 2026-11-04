@@ -321,6 +321,56 @@ namespace Jellyboost.Data.Migrations
                     b.ToTable("PlayedMarks", (string)null);
                 });
 
+            modelBuilder.Entity("Jellyboost.Data.Entities.ReleasesPendingSearch", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("JobIds")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Phase")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Requeues")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("WaitingSince")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ItemId");
+
+                    b.ToTable("ReleasesPendingSearches", (string)null);
+                });
+
+            modelBuilder.Entity("Jellyboost.Data.Entities.ReleasesTitleLanguage", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("ReleasesTitleLanguages", (string)null);
+                });
+
             modelBuilder.Entity("Jellyboost.Data.Entities.StorageTier", b =>
                 {
                     b.Property<Guid>("FileId")

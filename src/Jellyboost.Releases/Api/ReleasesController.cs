@@ -64,7 +64,10 @@ public class ReleasesController : ControllerBase
         }
     }
 
-    /// <summary>Starts the search for a better version of a movie, episode, season or series. Poll <c>GET {itemId}</c> for progress.</summary>
+    /// <summary>
+    /// Starts the search for a better version of a movie, episode, season or series. Files that are not on the library disk are
+    /// brought back first and the search starts by itself (<c>preparing</c> in <c>GET {itemId}</c>). Poll <c>GET {itemId}</c> for progress.
+    /// </summary>
     /// <param name="itemId">The item.</param>
     /// <response code="200">Search started (or already running).</response>
     /// <response code="403">The user may not use this feature.</response>
@@ -87,7 +90,7 @@ public class ReleasesController : ControllerBase
 
         try
         {
-            if (await _service.SearchAsync(itemId, HttpContext.RequestAborted).ConfigureAwait(false) is not var (outcome, result))
+            if (await _service.SearchAsync(itemId, HttpContext.RequestAborted, Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var userId) ? userId : null).ConfigureAwait(false) is not var (outcome, result))
             {
                 return NotFound();
             }
@@ -105,7 +108,7 @@ public class ReleasesController : ControllerBase
         }
     }
 
-    /// <summary>Cancels the running searches of an item. The files stay as they are.</summary>
+    /// <summary>Cancels the running searches of an item, or its preparation. The files stay as they are.</summary>
     /// <param name="itemId">The item.</param>
     /// <response code="200">Searches cancelled.</response>
     /// <response code="403">The user may not use this feature.</response>

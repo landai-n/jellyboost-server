@@ -52,6 +52,9 @@ public class JellyboostReleasesTier
     /// <summary>Gets or sets when that snapshot was taken.</summary>
     public DateTimeOffset? SnapshotAt { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether the tier was worked out by Jellyboost from the tracks of the file (arr-releases does not track it).</summary>
+    public bool Measured { get; set; }
+
     /// <summary>Gets or sets the latest search for a better version.</summary>
     public JellyboostReleasesWalk? Walk { get; set; }
 }
@@ -90,7 +93,7 @@ public class JellyboostReleasesItem
     /// <summary>Gets or sets how many of them are on the archive disk right now.</summary>
     public int ArchivedCount { get; set; }
 
-    /// <summary>Gets or sets live (arr-releases answered), snapshot (only the archive's record is left) or none (nothing known).</summary>
+    /// <summary>Gets or sets live (arr-releases answered), snapshot (only the archive's record is left), measured (worked out from the tracks of the files) or none (nothing known).</summary>
     public string Source { get; set; } = "none";
 
     /// <summary>Gets or sets the tier ladder of the title: standard or french. The tier numbers mean different things on each.</summary>
@@ -102,8 +105,24 @@ public class JellyboostReleasesItem
     /// <summary>Gets or sets the counts.</summary>
     public JellyboostReleasesSummary Summary { get; set; } = new();
 
+    /// <summary>Gets or sets what the item is waiting for before the search can start; null when nothing is pending.</summary>
+    public JellyboostReleasesPreparing? Preparing { get; set; }
+
     /// <summary>Gets or sets the tier of each file known (at most 200).</summary>
     public JellyboostReleasesTier[] Items { get; set; } = [];
+}
+
+/// <summary>A search that has been asked for and is getting its files ready; it starts by itself.</summary>
+public class JellyboostReleasesPreparing
+{
+    /// <summary>Gets or sets restoring (the files are being brought back to the library disk) or waiting-for-arr (they are back; Radarr or Sonarr must pick them up).</summary>
+    public string Phase { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets how many files the item has.</summary>
+    public int Files { get; set; }
+
+    /// <summary>Gets or sets how many of them are ready on the library disk.</summary>
+    public int FilesReady { get; set; }
 }
 
 /// <summary>Result of starting a search.</summary>

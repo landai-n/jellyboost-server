@@ -96,4 +96,22 @@ public interface IArrArchiveClient
     /// <param name="ct">Cancellation.</param>
     /// <returns>The records or null.</returns>
     Task<ArrResolvedPath?> ResolveAsync(string jellyfinPath, CancellationToken ct = default);
+
+    /// <summary>
+    /// Finds a movie (Radarr) or series (Sonarr) by provider ids, then by its STS path, and reports what the arr says about it
+    /// (id, title, original language). Read only; never sends an LTS path. Throws <see cref="ArrUnavailableException"/> when the arr cannot be used.
+    /// </summary>
+    /// <param name="query">What to look for.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The title, or null when the arr has none.</returns>
+    Task<ArrTitleInfo?> FindTitleAsync(ArrTitleQuery query, CancellationToken ct = default);
+
+    /// <summary>
+    /// Asks the arr to rescan the title's folder (RescanMovie / RescanSeries), without waiting, so files that are back on disk are imported.
+    /// Does not change monitoring. Never throws for an arr being down.
+    /// </summary>
+    /// <param name="query">The title.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>True when the command was issued; false when the arr is unconfigured, unreachable or does not know the title.</returns>
+    Task<bool> RescanTitleAsync(ArrTitleQuery query, CancellationToken ct = default);
 }
