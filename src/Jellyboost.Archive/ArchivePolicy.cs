@@ -76,6 +76,7 @@ public sealed class ArchivePolicy : IDisposable
     private readonly ArchiveInventory _inventory;
     private readonly ArchiveJobStore _store;
     private readonly ArchiveRequestPlanner _planner;
+    private readonly PlayedMarkService _marks;
     private readonly IArchiveDiskInfo _disk;
     private readonly IEnumerable<IArchiveWatchlistSource> _watchlists;
     private readonly ILogger<ArchivePolicy> _logger;
@@ -92,6 +93,7 @@ public sealed class ArchivePolicy : IDisposable
     /// <param name="inventory">The inventory.</param>
     /// <param name="store">The job store.</param>
     /// <param name="planner">The planner.</param>
+    /// <param name="marks">The manual played marks.</param>
     /// <param name="disk">The disk info.</param>
     /// <param name="watchlists">The optional watchlist sources (Discover requests).</param>
     /// <param name="logger">The logger.</param>
@@ -104,6 +106,7 @@ public sealed class ArchivePolicy : IDisposable
         ArchiveInventory inventory,
         ArchiveJobStore store,
         ArchiveRequestPlanner planner,
+        PlayedMarkService marks,
         IArchiveDiskInfo disk,
         IEnumerable<IArchiveWatchlistSource> watchlists,
         ILogger<ArchivePolicy> logger)
@@ -116,6 +119,7 @@ public sealed class ArchivePolicy : IDisposable
         _inventory = inventory;
         _store = store;
         _planner = planner;
+        _marks = marks;
         _disk = disk;
         _watchlists = watchlists;
         _logger = logger;
@@ -353,10 +357,13 @@ public sealed class ArchivePolicy : IDisposable
                 .ToList();
         }
 
+        // a manual "mark as played" stamps the date with now: count the play before it instead
+        var marks = await _marks.LoadAsync(ct).ConfigureAwait(false);
         var watch = new Watch();
         foreach (var row in rows)
         {
-            watch.AddPlay(row.ItemId, row.LastPlayedDate);
+            marks.TryGetValue((row.UserId, row.ItemId), out var mark);
+            watch.AddPlay(row.ItemId, PlayedMarkService.Resolve(row.LastPlayedDate, mark));
             if (row.IsFavorite)
             {
                 watch.AddFavorite(row.ItemId);

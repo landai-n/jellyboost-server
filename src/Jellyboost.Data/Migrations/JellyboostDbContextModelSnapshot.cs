@@ -299,6 +299,25 @@ namespace Jellyboost.Data.Migrations
                     b.ToTable("LtsDeleteRequests", (string)null);
                 });
 
+            modelBuilder.Entity("Jellyboost.Data.Entities.PlayedMark", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("MarkedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PreviousLastPlayedDate")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "ItemId");
+
+                    b.ToTable("PlayedMarks", (string)null);
+                });
+
             modelBuilder.Entity("Jellyboost.Data.Entities.StorageTier", b =>
                 {
                     b.Property<Guid>("FileId")

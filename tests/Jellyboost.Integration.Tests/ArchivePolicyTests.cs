@@ -20,6 +20,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Xunit.Abstractions;
@@ -74,6 +75,8 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
     private ArchiveRequestPlanner Planner => _f.Services.GetRequiredService<ArchiveRequestPlanner>();
 
     private IUserManager Users => _f.Services.GetRequiredService<IUserManager>();
+
+    private PlayedMarkService Marks => _f.Services.GetRequiredService<PlayedMarkService>();
 
     private IUserDataManager UserData => _f.Services.GetRequiredService<IUserDataManager>();
 
@@ -615,6 +618,162 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
         await task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
         var job = Assert.Single(await PolicyJobsAsync(), j => j.ItemId.Equals(movies[0].Item.Id));
         Assert.Equal(ArchiveJob.OriginPolicy, job.Origin);
+    }
+
+    // ---------------------------------------------------------------- manual "mark as played"
+
+    private async Task<(HttpClient Client, User User)> ApiUserAsync()
+    {
+        var client = await ClientAsync();
+        return (client, Users.GetUserById(await UserIdAsync(client))!);
+    }
+
+    private static string WebDate() => Uri.EscapeDataString(DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+
+    private async Task<List<PlayedMark>> MarksOfAsync(params Guid[] itemIds)
+    {
+        await Marks.FlushAsync();
+        var db = _f.Services.GetRequiredService<Jellyboost.Data.JellyboostDatabase>().CreateContext();
+        await using (db)
+        {
+            return await db.PlayedMarks.AsNoTracking().Where(m => itemIds.Contains(m.ItemId)).ToListAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ManualMark_IsNotAPlay_ButAMarkedMovieKeepsItsRealLastPlay()
+    {
+        var movies = await MakeMoviesAsync("pol-mv-marks", ["Marked Plain (2001)", "Marked Web (2002)", "Played Then Web Mark (2003)", "Played Then Plain Mark (2004)"]);
+        foreach (var m in movies)
+        {
+            await AgeAsync(m, 200);
+        }
+
+        var (client, user) = await ApiUserAsync();
+        var hundred = DateTime.UtcNow.AddDays(-100);
+        PlayedAt(user, movies[2], hundred);
+        PlayedAt(user, movies[3], hundred);
+
+        await PostAsync(client, $"UserPlayedItems/{movies[0].Item.Id}?userId={user.Id}");
+        await PostAsync(client, $"UserPlayedItems/{movies[1].Item.Id}?userId={user.Id}&datePlayed={WebDate()}");
+        await PostAsync(client, $"UserPlayedItems/{movies[2].Item.Id}?userId={user.Id}&datePlayed={WebDate()}");
+        await PostAsync(client, $"UserPlayedItems/{movies[3].Item.Id}?userId={user.Id}");
+
+        // Jellyfin itself is untouched: the marked ones carry "now" (Next Up needs it), the plain mark of a played movie keeps its date
+        Assert.True((DateTime.UtcNow - UserData.GetUserData(user, movies[0].Item)!.LastPlayedDate!.Value).Duration() < TimeSpan.FromMinutes(1));
+        Assert.True((DateTime.UtcNow - UserData.GetUserData(user, movies[2].Item)!.LastPlayedDate!.Value).Duration() < TimeSpan.FromMinutes(1));
+        Assert.True(UserData.GetUserData(user, movies[1].Item)!.Played);
+
+        var marks = await MarksOfAsync(movies.Select(m => m.Item.Id).ToArray());
+        Assert.Equal(3, marks.Count); // the plain mark of a played movie moved nothing: no mark
+        Assert.Null(marks.Single(m => m.ItemId.Equals(movies[0].Item.Id)).PreviousLastPlayedDate);
+        Assert.Null(marks.Single(m => m.ItemId.Equals(movies[1].Item.Id)).PreviousLastPlayedDate);
+        Assert.True((marks.Single(m => m.ItemId.Equals(movies[2].Item.Id)).PreviousLastPlayedDate!.Value - hundred).Duration() < TimeSpan.FromSeconds(2));
+
+        var e = await Policy.PreviewAsync(CancellationToken.None);
+        foreach (var i in new[] { 0, 1 })
+        {
+            var never = Candidate(e, movies[i]);
+            Assert.Equal("never-played", never.Reason);
+            Assert.Null(never.LastPlayedAt);
+        }
+
+        foreach (var i in new[] { 2, 3 })
+        {
+            var idle = Candidate(e, movies[i]);
+            Assert.Equal("idle", idle.Reason);
+            Assert.Equal("100", idle.Detail);
+            Assert.True((idle.LastPlayedAt!.Value - hundred).Duration() < TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Fact]
+    public async Task ManualMark_ThenRealPlayback_TheRealDateCounts()
+    {
+        var movies = await MakeMoviesAsync("pol-mv-marks-real", ["Marked Then Played (2001)", "Marked Then Finished (2002)"]);
+        foreach (var m in movies)
+        {
+            await AgeAsync(m, 200);
+        }
+
+        var (client, user) = await ApiUserAsync();
+        foreach (var m in movies)
+        {
+            await PostAsync(client, $"UserPlayedItems/{m.Item.Id}?userId={user.Id}&datePlayed={WebDate()}");
+        }
+
+        Assert.Equal(2, (await MarksOfAsync(movies.Select(m => m.Item.Id).ToArray())).Count);
+
+        // a playback start moves the date on: that one is real
+        var started = DateTime.UtcNow.AddSeconds(30);
+        var data = UserData.GetUserData(user, movies[0].Item)!;
+        data.LastPlayedDate = started;
+        UserData.SaveUserData(user, movies[0].Item, data, UserDataSaveReason.PlaybackStart, CancellationToken.None);
+
+        // the finish of a play that never started in this process leaves the mark's date alone: still a mark
+        data = UserData.GetUserData(user, movies[1].Item)!;
+        UserData.SaveUserData(user, movies[1].Item, data, UserDataSaveReason.PlaybackFinished, CancellationToken.None);
+
+        var marks = await MarksOfAsync(movies.Select(m => m.Item.Id).ToArray());
+        Assert.Equal(movies[1].Item.Id, Assert.Single(marks).ItemId); // Guid compared by Equal
+
+        var e = await Policy.PreviewAsync(CancellationToken.None);
+        var played = Excluded(e, movies[0]);
+        Assert.Equal("recently-played", played.Reason);
+        Assert.True((played.LastPlayedAt!.Value - started).Duration() < TimeSpan.FromSeconds(2));
+        Assert.Null(Candidate(e, movies[1]).LastPlayedAt);
+    }
+
+    [Fact]
+    public async Task ManualMark_ThenUnmark_TheMarkIsGone()
+    {
+        var movies = await MakeMoviesAsync("pol-mv-marks-undo", ["Marked And Unmarked (2001)"]);
+        await AgeAsync(movies[0], 200);
+        var (client, user) = await ApiUserAsync();
+
+        await PostAsync(client, $"UserPlayedItems/{movies[0].Item.Id}?userId={user.Id}&datePlayed={WebDate()}");
+        Assert.Single(await MarksOfAsync(movies[0].Item.Id));
+
+        using var response = await client.DeleteAsync($"UserPlayedItems/{movies[0].Item.Id}?userId={user.Id}");
+        Assert.True(response.IsSuccessStatusCode);
+        Assert.Empty(await MarksOfAsync(movies[0].Item.Id));
+        Assert.False(UserData.GetUserData(user, movies[0].Item)!.Played);
+
+        var e = await Policy.PreviewAsync(CancellationToken.None);
+        Assert.Null(Candidate(e, movies[0]).LastPlayedAt);
+    }
+
+    [Fact]
+    public async Task ManualMark_OfASeason_IsRecordedInBulk_AndNextUpStillWorks()
+    {
+        var shows = await MakeSeriesAsync("pol-tv-marks", [("Bulk Marked", [120, 2])]);
+        foreach (var ep in shows[0].Episodes)
+        {
+            await AgeAsync(ep, 200);
+        }
+
+        var (client, user) = await ApiUserAsync();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await PostAsync(client, $"UserPlayedItems/{shows[0].Seasons[0]}?userId={user.Id}&datePlayed={WebDate()}");
+        var marks = await MarksOfAsync(shows[0].Episodes.Select(ep => ep.Id).ToArray());
+        watch.Stop();
+
+        var first = shows[0].Episodes.Where(ep => ep.ParentIndexNumber == 1).ToList();
+        Assert.Equal(120, first.Count);
+        Assert.Equal(120, marks.Count);
+        Assert.All(marks, m => Assert.Null(m.PreviousLastPlayedDate));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), "bulk mark took " + watch.Elapsed);
+
+        // Jellyfin still has dates on the marked episodes: Next Up is season 2 episode 1
+        var next = shows[0].Episodes.Single(ep => ep.ParentIndexNumber == 2 && ep.IndexNumber == 1);
+        var nextUp = await GetAsync(client, $"Shows/NextUp?userId={user.Id}&seriesId={shows[0].SeriesId}");
+        Assert.Contains(next.Id.ToString("N"), nextUp, StringComparison.OrdinalIgnoreCase);
+
+        var e = await Policy.PreviewAsync(CancellationToken.None);
+        var season = Assert.Single(e.Candidates, c => c.ItemId.Equals(shows[0].Seasons[0]));
+        Assert.Equal("never-played", season.Reason);
+        Assert.Null(season.LastPlayedAt);
+        Assert.Equal("next-up", Excluded(e, shows[0].Seasons[1]).Reason);
     }
 
     // ---------------------------------------------------------------- helpers

@@ -58,6 +58,9 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets the archive jobs: persistent moves of one media file between STS and LTS.</summary>
     public DbSet<ArchiveJob> ArchiveJobs => Set<ArchiveJob>();
 
+    /// <summary>Gets the manual "mark as played" records, so the archive policy can tell them from real plays.</summary>
+    public DbSet<PlayedMark> PlayedMarks => Set<PlayedMark>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

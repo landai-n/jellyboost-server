@@ -32,6 +32,7 @@ public static class ArchiveServiceCollectionExtensions
         services.TryAddSingleton<ArchivePreparationService>();
         services.TryAddSingleton<ArchiveJobStore>();
         services.TryAddSingleton<ArchiveRequestPlanner>();
+        services.TryAddSingleton<PlayedMarkService>();
         services.TryAddSingleton<ArchivePolicy>();
         services.TryAddSingleton<ArchiveMover>();
         services.TryAddSingleton<ArchiveService>();
@@ -41,6 +42,7 @@ public static class ArchiveServiceCollectionExtensions
         services.AddHostedService<ArchiveStartup>();
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveWorker>());
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveTriggers>());
+        services.AddHostedService(sp => sp.GetRequiredService<PlayedMarkService>());
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveReconciler>());
         return services;
     }
