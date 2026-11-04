@@ -79,6 +79,8 @@
     <ProjectReference Include="..\src\Jellyboost.Releases\Jellyboost.Releases.csproj" />
     <!-- JELLYBOOST: Prune -->
     <ProjectReference Include="..\src\Jellyboost.Prune\Jellyboost.Prune.csproj" />
+    <!-- JELLYBOOST: per-user languages -->
+    <ProjectReference Include="..\src\Jellyboost.Languages\Jellyboost.Languages.csproj" />
   </ItemGroup>
 
   <ItemGroup>

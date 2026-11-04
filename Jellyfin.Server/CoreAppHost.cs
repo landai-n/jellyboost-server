@@ -5,6 +5,7 @@ using Emby.Server.Implementations;
 using Emby.Server.Implementations.Session;
 using Jellyboost.Archive; // JELLYBOOST: Archive registration
 using Jellyboost.Discover; // JELLYBOOST: Discover registration
+using Jellyboost.Languages; // JELLYBOOST: per-user languages registration
 using Jellyboost.Prune; // JELLYBOOST: automatic pruning registration
 using Jellyboost.Releases; // JELLYBOOST: arr-releases registration
 using Jellyfin.Api.WebSocketListeners;
@@ -121,6 +122,8 @@ namespace Jellyfin.Server
             serviceCollection.AddJellyboostPrune(); // JELLYBOOST: "Leaving Jellyboost soon" automatic pruning (src/Jellyboost.Prune)
 
             base.RegisterServices(serviceCollection);
+
+            serviceCollection.AddJellyboostLanguages(); // JELLYBOOST: per-user metadata language; wraps IDtoService and IItemRepository, so after the base registrations (src/Jellyboost.Languages)
         }
 
         /// <inheritdoc />
@@ -142,6 +145,7 @@ namespace Jellyfin.Server
             yield return typeof(Jellyboost.Archive.ArchiveServiceCollectionExtensions).Assembly; // JELLYBOOST: archive settings (jellyboost-archive)
             yield return typeof(Jellyboost.Releases.ReleasesServiceCollectionExtensions).Assembly; // JELLYBOOST: Releases controller and settings (jellyboost-releases)
             yield return typeof(Jellyboost.Prune.PruneServiceCollectionExtensions).Assembly; // JELLYBOOST: Prune controller, scheduled task and settings (jellyboost-prune)
+            yield return typeof(Jellyboost.Languages.LanguagesServiceCollectionExtensions).Assembly; // JELLYBOOST: Languages controller and scheduled task
         }
     }
 }
