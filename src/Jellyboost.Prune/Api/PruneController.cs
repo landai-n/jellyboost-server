@@ -1,4 +1,6 @@
 using System.Net.Mime;
+using System.Text.RegularExpressions;
+using Jellyboost.Abstractions;
 using Jellyboost.Data.Entities;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Controller.Entities.TV;
@@ -13,29 +15,33 @@ namespace Jellyboost.Prune.Api;
 /// <summary>
 /// "Leaving Jellyboost soon": the titles announced for deletion because storage runs low, and the controls of the automatic
 /// pruning. Any signed-in user sees the notices of the titles they can see; administrators and the people who may request in
-/// Discover can keep a title; the rest is for administrators.
+/// Discover can keep a title; the rest is for administrators. The notices a person sees carry titles in their metadata language
+/// (<see cref="IUserItemNames"/>); the stored titles stay as announced, and the administrator's preview and log show those.
 /// </summary>
 [ApiController]
 [Route("Jellyboost/Prune")]
 [Authorize]
 [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
-public class PruneController : ControllerBase
+public partial class PruneController : ControllerBase
 {
     private const string AdministratorRole = "Administrator";
 
     private readonly PruneService _service;
     private readonly ILibraryManager _libraryManager;
     private readonly IUserManager _users;
+    private readonly IUserItemNames _names;
 
     /// <summary>Initializes a new instance of the <see cref="PruneController"/> class.</summary>
     /// <param name="service">The pruning service.</param>
     /// <param name="libraryManager">The library manager (names of seasons).</param>
     /// <param name="users">The user manager (what a user can see).</param>
-    public PruneController(PruneService service, ILibraryManager libraryManager, IUserManager users)
+    /// <param name="names">The names of items in each person's metadata language.</param>
+    public PruneController(PruneService service, ILibraryManager libraryManager, IUserManager users, IUserItemNames names)
     {
         _users = users;
         _service = service;
         _libraryManager = libraryManager;
+        _names = names;
     }
 
     private bool IsAdministrator => User.IsInRole(AdministratorRole);
@@ -58,7 +64,7 @@ public class PruneController : ControllerBase
         var now = DateTime.UtcNow;
         var notices = await _service.GetVisibleNoticesAsync(userId, HttpContext.RequestAborted).ConfigureAwait(false);
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-        return new JellyboostPruneNotices { CanKeep = canKeep, Notices = notices.Select(n => Map(n, now, canKeep, false, forever)).ToArray() };
+        return new JellyboostPruneNotices { CanKeep = canKeep, Notices = notices.Select(n => Localize(Map(n, now, canKeep, false, forever), userId)).ToArray() };
     }
 
     /// <summary>Keeps a title: it stays, and the next candidate takes its place with a fresh countdown.</summary>
@@ -93,8 +99,8 @@ public class PruneController : ControllerBase
         {
             "kept" or "already-kept" => new JellyboostPruneKeepResult
             {
-                Kept = Map(result.Notice!, now, true, IsAdministrator, forever),
-                Replacements = result.Replacements.Select(n => Map(n, now, true, IsAdministrator, forever)).ToArray(),
+                Kept = Localize(Map(result.Notice!, now, true, IsAdministrator, forever), userId),
+                Replacements = result.Replacements.Select(n => Localize(Map(n, now, true, IsAdministrator, forever), userId)).ToArray(),
             },
             "not-found" => NotFound(),
             _ => Conflict("The title is no longer leaving."),
@@ -124,7 +130,7 @@ public class PruneController : ControllerBase
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         return result.Outcome switch
         {
-            "undone" => Map(result.Notice!, DateTime.UtcNow, true, IsAdministrator, forever),
+            "undone" => Localize(Map(result.Notice!, DateTime.UtcNow, true, IsAdministrator, forever), userId),
             "not-found" => NotFound(),
             _ => Conflict("This title was not kept recently."),
         };
@@ -226,7 +232,7 @@ public class PruneController : ControllerBase
 
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         var now = DateTime.UtcNow;
-        return MapState(result.State, userId, result.Replacements.Select(n => Map(n, now, true, IsAdministrator, forever)).ToArray());
+        return MapState(result.State, userId, result.Replacements.Select(n => Localize(Map(n, now, true, IsAdministrator, forever), userId)).ToArray());
     }
 
     /// <summary>Lets a title be pruned again. A season kept through its series is released by releasing the series.</summary>
@@ -375,6 +381,30 @@ public class PruneController : ControllerBase
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         var log = await _service.GetLogAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         return log.Take(Math.Clamp(limit, 1, 1000)).Select(n => Map(n, now, true, true, forever)).ToArray();
+    }
+
+    /// <summary>The season part of a stored season title ("The Show S01" → " S01").</summary>
+    [GeneratedRegex(@"\sS\d+$", RegexOptions.CultureInvariant)]
+    private static partial Regex SeasonSuffix();
+
+    /// <summary>Puts a notice's title in the person's metadata language: a movie's own name, a season's series name with the season kept.</summary>
+    private JellyboostPruneNotice Localize(JellyboostPruneNotice notice, Guid userId)
+    {
+        if (notice.Kind == "season")
+        {
+            if (notice.SeriesId is { } seriesId && _names.GetName(userId, seriesId) is { } series)
+            {
+                var suffix = SeasonSuffix().Match(notice.Title);
+                notice.Title = suffix.Success ? series + suffix.Value : notice.Title;
+                notice.SeriesName = notice.SeriesName is null ? null : series;
+            }
+        }
+        else if (_names.GetName(userId, notice.ItemId) is { } name)
+        {
+            notice.Title = name;
+        }
+
+        return notice;
     }
 
     private bool CanSee(MediaBrowser.Controller.Entities.BaseItem item, Guid userId)
