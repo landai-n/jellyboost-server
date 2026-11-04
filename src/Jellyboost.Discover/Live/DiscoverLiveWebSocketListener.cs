@@ -42,11 +42,21 @@ public class DiscoverLiveWebSocketListener : BasePeriodicWebSocketListener<Jelly
     /// <summary>Sends fresh data to every subscriber now (after a request, for instance).</summary>
     public void NotifyChanged() => SendData(true);
 
-    protected override async Task<JellyboostDiscoverLiveInfo> GetDataToSend()
+    /// <summary>The household view (no user); the base class calls <see cref="GetDataToSendForConnection"/> instead.</summary>
+    protected override Task<JellyboostDiscoverLiveInfo> GetDataToSend() => GetLiveAsync(null);
+
+    /// <summary>Titles in the subscriber's own language: the payload is built for each connection (titles are cached per language).</summary>
+    protected override Task<JellyboostDiscoverLiveInfo> GetDataToSendForConnection(IWebSocketConnection connection)
+    {
+        var user = connection.AuthorizationInfo?.UserId ?? Guid.Empty;
+        return GetLiveAsync(user == Guid.Empty ? null : user.ToString("N"));
+    }
+
+    private async Task<JellyboostDiscoverLiveInfo> GetLiveAsync(string? jellyfinUserId)
     {
         try
         {
-            return await _feeds.GetLiveAsync(CancellationToken.None).ConfigureAwait(false);
+            return await _feeds.GetLiveAsync(jellyfinUserId, CancellationToken.None).ConfigureAwait(false);
         }
         catch (ServiceException e)
         {

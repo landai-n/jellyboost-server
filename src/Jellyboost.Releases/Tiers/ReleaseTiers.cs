@@ -21,7 +21,7 @@ public sealed record MeasuredTier(int Value, string Ladder, bool Original, bool 
 }
 
 /// <summary>
-/// The release tiers of <c>service/arr_releases/tiers.py</c> (<c>lang_key</c>, <c>rank</c>, <c>measure</c>, <c>effective</c>), ported
+/// The release tiers of <c>service/arr_releases/tiers.py</c> (<c>lang_key</c>, <c>rank</c>, <c>measure</c>, <c>covers</c>, <c>lost</c>, <c>effective</c>), ported
 /// rule for rule: what a file actually has, from its stream languages. Keep it identical to the Python; the unit tests mirror the
 /// Python cases. Tiers are integers, lower is better.
 /// <code>
@@ -241,6 +241,35 @@ public static class ReleaseTiers
         var enAudio = audio.Contains("english") || (orig == "english" && onlyUnd);
         var t = Rank(ladder, hasOrig, frAudio, en, fr, enAudio);
         return new MeasuredTier(t, ladder, ladder == Standard ? hasOrig : frAudio, frAudio, en, fr);
+    }
+
+    /// <summary>Gets the languages the ladder serves, in display order (<c>HOUSEHOLD</c>).</summary>
+    public static IReadOnlyList<string> Household { get; } = [French, "english"];
+
+    /// <summary>
+    /// The household languages a file serves (<c>covers</c>): a language is served by an audio or a subtitle track in it; a lone
+    /// undefined audio track is the original audio, as in <see cref="Measure"/>.
+    /// </summary>
+    /// <param name="streams">The languages found in the file.</param>
+    /// <param name="originalLanguage">The original language as the arr says it.</param>
+    /// <returns>The served languages, in <see cref="Household"/> order.</returns>
+    public static IReadOnlyList<string> Covers(TierStreams streams, string? originalLanguage)
+    {
+        var orig = LangKey(originalLanguage);
+        var audio = streams.Audio;
+        var onlyUnd = audio.Count == 1 && audio[0] == "und";
+        return Household.Where(lang => audio.Contains(lang) || streams.Subs.Contains(lang) || (onlyUnd && orig == lang)).ToArray();
+    }
+
+    /// <summary>The household languages the current file serves and the candidate would not (<c>lost</c>): the coverage guard.</summary>
+    /// <param name="current">The languages of the current file.</param>
+    /// <param name="candidate">The languages of the replacement.</param>
+    /// <param name="originalLanguage">The original language as the arr says it.</param>
+    /// <returns>The languages lost, in <see cref="Household"/> order; empty when the replacement keeps them all.</returns>
+    public static IReadOnlyList<string> Lost(TierStreams current, TierStreams candidate, string? originalLanguage)
+    {
+        var keep = Covers(candidate, originalLanguage);
+        return Covers(current, originalLanguage).Where(lang => !keep.Contains(lang)).ToArray();
     }
 
     /// <summary>The tier relative to what exists: without any French dub the French-audio tiers are out of reach, so T3/T4/T5 count as T1/T2/T3 (standard ladder).</summary>

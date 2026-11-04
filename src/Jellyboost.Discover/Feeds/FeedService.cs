@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using Jellyboost.Abstractions;
 using Jellyboost.Discover.Arr;
 using Jellyboost.Discover.Clients;
 using Jellyboost.Discover.Configuration;
@@ -34,6 +35,7 @@ public class FeedService
     private readonly LibraryIndex _library;
     private readonly Func<JellyboostDiscoverConfiguration> _config;
     private readonly IServerConfigurationManager _server;
+    private readonly IUserMetadataLanguage _userLanguages;
     private readonly ILogger<FeedService> _logger;
     private readonly ConcurrentDictionary<string, (DateTime At, JellyboostDiscoverRowPage Page)> _lists = new();
     private readonly ConcurrentDictionary<string, (DateTime At, TmdbDetails Details)> _details = new();
@@ -45,7 +47,7 @@ public class FeedService
     private readonly WatchHistory _history;
     private readonly object _requestsLock = new();
 
-    public FeedService(TmdbClient tmdb, ArrLibrary arr, StateStore store, LibraryIndex library, WatchHistory history, Func<JellyboostDiscoverConfiguration> config, IServerConfigurationManager server, ILogger<FeedService> logger)
+    public FeedService(TmdbClient tmdb, ArrLibrary arr, StateStore store, LibraryIndex library, WatchHistory history, Func<JellyboostDiscoverConfiguration> config, IServerConfigurationManager server, IUserMetadataLanguage userLanguages, ILogger<FeedService> logger)
     {
         _tmdb = tmdb;
         _history = history;
@@ -55,6 +57,7 @@ public class FeedService
         _library = library;
         _config = config;
         _server = server;
+        _userLanguages = userLanguages;
         _logger = logger;
     }
 
@@ -79,20 +82,22 @@ public class FeedService
         }
     }
 
-    /// <summary>TMDB language: the plugin setting, else Jellyfin's preferred metadata language.</summary>
-    private string Locale
-    {
-        get
-        {
-            var lang = _config().MetadataLanguage;
-            if (string.IsNullOrWhiteSpace(lang))
-            {
-                lang = _server.Configuration.PreferredMetadataLanguage;
-            }
+    /// <summary>Household TMDB language (no user): the Discover setting, else Jellyfin's preferred metadata language.</summary>
+    private string Locale => LocaleFor(null);
 
-            return string.IsNullOrWhiteSpace(lang) ? "en" : lang.Trim();
-        }
-    }
+    /// <summary>
+    /// TMDB language for a user: their metadata language, else the Discover setting, else Jellyfin's preferred metadata
+    /// language, else English. Every cache key ends with it, so users reading different languages never share a list.
+    /// </summary>
+    internal string LocaleFor(string? jellyfinUserId)
+        => ResolveLocale(
+            jellyfinUserId is not null && Guid.TryParse(jellyfinUserId, out var id) && id != Guid.Empty ? _userLanguages.GetMetadataLanguage(id) : null,
+            _config().MetadataLanguage,
+            _server.Configuration.PreferredMetadataLanguage);
+
+    /// <summary>The first language set among the user's, the Discover setting and the server's; else English.</summary>
+    internal static string ResolveLocale(string? user, string? discover, string? server)
+        => new[] { user, discover, server }.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim() ?? "en";
 
     public static string NormalizeUserId(string id) => id.Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
 
@@ -171,7 +176,7 @@ public class FeedService
         return rowType == "all" || rowType == type ? type : null;
     }
 
-    public async Task<JellyboostDiscoverRowPage?> GetRowPageAsync(string rowId, int page, string? type, CancellationToken ct)
+    public async Task<JellyboostDiscoverRowPage?> GetRowPageAsync(string rowId, int page, string? type, string? jellyfinUserId, CancellationToken ct)
     {
         var cfg = _config();
         var configured = cfg.EffectiveRows().FirstOrDefault(r => r.Id == rowId && r.Enabled);
@@ -189,7 +194,7 @@ public class FeedService
         // same row, narrowed to one media type (the configured row is shared: copy it)
         var row = new JellyboostDiscoverRowConfig { Kind = configured.Kind, ProviderId = configured.ProviderId, MediaType = effective, Enabled = true };
         page = Math.Max(1, page);
-        var locale = Locale;
+        var locale = LocaleFor(jellyfinUserId);
         var key = $"{configured.Id}|{effective}|{page}|{locale}";
         JellyboostDiscoverRowPage raw;
         if (_lists.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ListTtl)
@@ -238,9 +243,9 @@ public class FeedService
             .ToList();
     }
 
-    public async Task<List<JellyboostDiscoverGenreInfo>> GetGenresAsync(string mediaType, CancellationToken ct)
+    public async Task<List<JellyboostDiscoverGenreInfo>> GetGenresAsync(string mediaType, string? jellyfinUserId, CancellationToken ct)
     {
-        var genres = await _tmdb.GetGenresAsync(mediaType, Locale, ct).ConfigureAwait(false);
+        var genres = await _tmdb.GetGenresAsync(mediaType, LocaleFor(jellyfinUserId), ct).ConfigureAwait(false);
         return genres
             .Where(g => !string.IsNullOrWhiteSpace(g.Name))
             .Select(g => new JellyboostDiscoverGenreInfo { Id = g.Id, Name = g.Name! })
@@ -285,7 +290,7 @@ public class FeedService
     }
 
     /// <summary>One page of a provider's whole catalogue; null when the provider or parameters are not allowed.</summary>
-    public async Task<JellyboostDiscoverRowPage?> GetCatalogPageAsync(int providerId, string mediaType, string sort, int? genre, int page, CancellationToken ct)
+    public async Task<JellyboostDiscoverRowPage?> GetCatalogPageAsync(int providerId, string mediaType, string sort, int? genre, int page, string? jellyfinUserId, CancellationToken ct)
     {
         var cfg = _config();
         if (mediaType is not ("movie" or "tv") || !CatalogSorts.All.Contains(sort)
@@ -295,7 +300,7 @@ public class FeedService
         }
 
         page = Math.Clamp(page, 1, 500); // TMDB never serves past page 500
-        var locale = Locale;
+        var locale = LocaleFor(jellyfinUserId);
         var key = $"catalog-{providerId}-{mediaType}-{sort}-{genre}|{page}|{locale}";
         JellyboostDiscoverRowPage raw;
         if (_lists.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ListTtl)
@@ -483,7 +488,7 @@ public class FeedService
     public async Task<JellyboostDiscoverRowPage> GetRecommendationsAsync(string jellyfinUserId, string type, bool owned, CancellationToken ct)
     {
         var history = _history.Get(jellyfinUserId);
-        var locale = Locale;
+        var locale = LocaleFor(jellyfinUserId);
         var cacheKey = $"{NormalizeUserId(jellyfinUserId)}:{type}:{owned}:{locale}";
         JellyboostDiscoverRowPage page;
         if (_forYou.TryGetValue(cacheKey, out var hit))
@@ -678,9 +683,9 @@ public class FeedService
         }
     }
 
-    public async Task<JellyboostDiscoverDetailsResponse?> GetDetailsAsync(string mediaType, int tmdbId, CancellationToken ct)
+    public async Task<JellyboostDiscoverDetailsResponse?> GetDetailsAsync(string mediaType, int tmdbId, string? jellyfinUserId, CancellationToken ct)
     {
-        var d = await CachedDetailsAsync(mediaType, tmdbId, Locale, ct).ConfigureAwait(false);
+        var d = await CachedDetailsAsync(mediaType, tmdbId, LocaleFor(jellyfinUserId), ct).ConfigureAwait(false);
         if (d is null)
         {
             return null;
@@ -741,13 +746,14 @@ public class FeedService
     /// <summary>
     /// Titles Radarr/Sonarr are downloading right now (most advanced first), wanted titles not
     /// downloading yet, and the status of every known title. Cheap enough to poll: Radarr/Sonarr are
-    /// read every 30 s at most, the library every 5 min, titles every 24 h.
+    /// read every 30 s at most, the library every 5 min, titles every 24 h (per language). Titles are in the user's language
+    /// (null: the household language).
     /// </summary>
-    public async Task<JellyboostDiscoverLiveInfo> GetLiveAsync(CancellationToken ct)
+    public async Task<JellyboostDiscoverLiveInfo> GetLiveAsync(string? jellyfinUserId, CancellationToken ct)
     {
         var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
         var library = _library.Get();
-        var locale = Locale;
+        var locale = LocaleFor(jellyfinUserId);
         var live = new JellyboostDiscoverLiveInfo { Statuses = StatusOverlay.All(arr, library) };
 
         var active = arr.Values.Where(m => m.Queue.Count > 0).Select(m => (Type: m.MediaType, m.TmdbId)).ToList();

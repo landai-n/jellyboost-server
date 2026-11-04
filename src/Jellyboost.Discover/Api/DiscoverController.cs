@@ -98,14 +98,14 @@ public class DiscoverController : ControllerBase
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverRowPage>> Row([FromRoute] string rowId, [FromQuery] int page = 1, [FromQuery] string? type = null, CancellationToken ct = default)
     {
-        if (UserId is null)
+        if (UserId is not { } user)
         {
             return Unauthorized();
         }
 
         try
         {
-            var result = await _feeds.GetRowPageAsync(rowId, page, type, ct).ConfigureAwait(false);
+            var result = await _feeds.GetRowPageAsync(rowId, page, type, user, ct).ConfigureAwait(false);
             return result is null ? NotFound() : result;
         }
         catch (ServiceException e)
@@ -119,7 +119,7 @@ public class DiscoverController : ControllerBase
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverLiveInfo>> Live(CancellationToken ct)
     {
-        if (UserId is null)
+        if (UserId is not { } user)
         {
             return Unauthorized();
         }
@@ -127,7 +127,7 @@ public class DiscoverController : ControllerBase
         try
         {
             Response.Headers.CacheControl = "no-store";
-            return await _feeds.GetLiveAsync(ct).ConfigureAwait(false);
+            return await _feeds.GetLiveAsync(user, ct).ConfigureAwait(false);
         }
         catch (ServiceException e)
         {
@@ -145,14 +145,14 @@ public class DiscoverController : ControllerBase
         [FromQuery] int page = 1,
         CancellationToken ct = default)
     {
-        if (UserId is null)
+        if (UserId is not { } user)
         {
             return Unauthorized();
         }
 
         try
         {
-            var result = await _feeds.GetCatalogPageAsync(providerId, type, sort, genre, page, ct).ConfigureAwait(false);
+            var result = await _feeds.GetCatalogPageAsync(providerId, type, sort, genre, page, user, ct).ConfigureAwait(false);
             return result is null ? NotFound() : result;
         }
         catch (ServiceException e)
@@ -165,7 +165,7 @@ public class DiscoverController : ControllerBase
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<List<JellyboostDiscoverGenreInfo>>> Genres([FromRoute] string mediaType, CancellationToken ct)
     {
-        if (UserId is null)
+        if (UserId is not { } user)
         {
             return Unauthorized();
         }
@@ -177,7 +177,7 @@ public class DiscoverController : ControllerBase
 
         try
         {
-            return await _feeds.GetGenresAsync(mediaType, ct).ConfigureAwait(false);
+            return await _feeds.GetGenresAsync(mediaType, user, ct).ConfigureAwait(false);
         }
         catch (ServiceException e)
         {
@@ -189,7 +189,7 @@ public class DiscoverController : ControllerBase
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverDetailsResponse>> Details([FromRoute] string mediaType, [FromRoute] int tmdbId, CancellationToken ct)
     {
-        if (UserId is null)
+        if (UserId is not { } user)
         {
             return Unauthorized();
         }
@@ -201,7 +201,7 @@ public class DiscoverController : ControllerBase
 
         try
         {
-            var result = await _feeds.GetDetailsAsync(mediaType, tmdbId, ct).ConfigureAwait(false);
+            var result = await _feeds.GetDetailsAsync(mediaType, tmdbId, user, ct).ConfigureAwait(false);
             return result is null ? NotFound() : result;
         }
         catch (ServiceException e)

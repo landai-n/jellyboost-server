@@ -2,7 +2,10 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Jellyboost.Abstractions;
+using Jellyboost.Languages;
 using Jellyfin.Server.Integration.Tests;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Jellyboost.Integration.Tests;
@@ -89,6 +92,27 @@ public sealed class DiscoverControllerTests : IClassFixture<JellyfinApplicationF
 
         using var effective = await client.GetAsync("/Jellyboost/Discover/Config/Effective");
         Assert.Equal(HttpStatusCode.OK, effective.StatusCode);
+    }
+
+    [Fact]
+    public async Task Discover_ReadsEachUsersLanguageFromTheLanguagesStore()
+    {
+        // Discover registers a null default before the base services; Languages registers the store after them and must win
+        var languages = _factory.Services.GetRequiredService<IUserMetadataLanguage>();
+        var store = _factory.Services.GetRequiredService<UserLanguageStore>();
+        Assert.Same(store, languages);
+
+        var user = Guid.NewGuid();
+        await store.SetAsync(user, "pt_br", [], CancellationToken.None);
+        try
+        {
+            Assert.Equal("pt-BR", languages.GetMetadataLanguage(user));
+            Assert.Null(languages.GetMetadataLanguage(Guid.NewGuid()));
+        }
+        finally
+        {
+            await store.SetAsync(user, null, [], CancellationToken.None);
+        }
     }
 
     [Theory]

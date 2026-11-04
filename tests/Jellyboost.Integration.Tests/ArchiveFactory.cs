@@ -163,6 +163,9 @@ public class ArchiveFactory : JellyfinApplicationFactory
     /// <summary>Gets the stub that stands in for Sonarr/Radarr.</summary>
     public StubArrClient Arr { get; } = new();
 
+    /// <summary>Gets the stub that stands in for TMDB's images in other languages (no TMDB in the tests).</summary>
+    public FakeTmdbImages Images { get; } = new();
+
     public string Root { get; }
 
     public string Sts { get; }
@@ -201,6 +204,7 @@ public class ArchiveFactory : JellyfinApplicationFactory
 
             services.AddSingleton<IArchiveDiskInfo>(Disk);
             services.AddSingleton<IArrArchiveClient>(Arr);
+            services.AddSingleton<Jellyboost.Languages.Tmdb.ITmdbImageSource>(Images);
 
             Decorate<IFileSystem>(services);
             Decorate<IMediaEncoder>(services);

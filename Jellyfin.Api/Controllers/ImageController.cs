@@ -1861,6 +1861,11 @@ public class ImageController : BaseJellyfinApiController
             unplayedCount = null;
         }
 
+        if (imageInfo is null && Jellyboost.Abstractions.LanguageImageGate.Find(itemId, imageType, imageIndex, tag) is { } languageImage) // JELLYBOOST: the image in the person's metadata language ("jbl" tags from the DTO)
+        {
+            imageInfo = new ItemImageInfo { Path = languageImage.Path, Type = imageType, DateModified = languageImage.DateModified, Width = languageImage.Width, Height = languageImage.Height };
+        }
+
         if (imageInfo is null)
         {
             imageInfo = item?.GetImageInfo(imageType, imageIndex ?? 0);

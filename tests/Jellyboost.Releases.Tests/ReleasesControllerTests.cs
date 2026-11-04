@@ -102,4 +102,58 @@ public sealed class ReleasesControllerTests : IDisposable
         _files.Files = null;
         Assert.IsType<NotFoundResult>((await c.Search(Guid.NewGuid())).Result);
     }
+
+    [Fact]
+    public async Task OutOfSync_AnySignedInUser_RevertsTheFileBeingPlayed()
+    {
+        var user = Guid.NewGuid();
+        _http.Handler = (route, body) => route == "POST /revert"
+            ? (HttpStatusCode.OK, """{"reverted":[{"id":4,"kind":"dub","lang":"french","status":"reverting","walk":9,"app":"radarr","itemId":1}]}""")
+            : (HttpStatusCode.NotFound, """{"error":"not found"}""");
+
+        // neither an administrator nor a Discover requester: "Out of sync" is open to everyone watching
+        var r = await Controller(user, false, withRights: false).OutOfSync(Guid.NewGuid(), "dub");
+
+        var done = Assert.Single(r.Value!.Reverted);
+        Assert.Equal(("dub", "french", "reverting"), (done.Kind, done.Language, done.Status));
+        var request = Assert.Single(_http.Requests);
+        Assert.Equal("/revert", request.Path);
+        using var json = System.Text.Json.JsonDocument.Parse(request.Body);
+        Assert.Equal("/library/A.mkv", json.RootElement.GetProperty("paths")[0].GetString());
+        Assert.Equal("dub", json.RootElement.GetProperty("kind").GetString());
+        Assert.Equal("out of sync", json.RootElement.GetProperty("reason").GetString());
+        Assert.Equal(user.ToString("N"), json.RootElement.GetProperty("user").GetString());
+    }
+
+    [Fact]
+    public async Task OutOfSync_NothingAdded_Is404NothingToUndo()
+    {
+        _http.Handler = (_, _) => (HttpStatusCode.NotFound, """{"error":"nothing to undo: no subtitle or dub was added to this file"}""");
+
+        var r = await Controller(Guid.NewGuid(), false).OutOfSync(Guid.NewGuid());
+
+        Assert.Equal(404, Status(r));
+        Assert.Equal("nothing-to-undo", ((JellyboostReleasesError)((ObjectResult)r.Result!).Value!).Reason);
+        using var json = System.Text.Json.JsonDocument.Parse(Assert.Single(_http.Requests).Body);
+        Assert.False(json.RootElement.TryGetProperty("kind", out _));
+    }
+
+    [Fact]
+    public async Task OutOfSync_BadKind_ArchivedFile_UnknownItem_AndUnavailable()
+    {
+        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"reverted":[]}""");
+        var c = Controller(Guid.NewGuid(), false);
+
+        Assert.Equal(400, Status(await c.OutOfSync(Guid.NewGuid(), "audio")));
+
+        _files.Files = [new ReleasesFile(Guid.NewGuid(), "A", "/library/A.mkv", true, null)];
+        Assert.Equal(404, Status(await c.OutOfSync(Guid.NewGuid())));
+        Assert.Empty(_http.Requests); // an archived file has nothing added: arr-releases is not asked
+
+        _files.Files = null;
+        Assert.IsType<NotFoundResult>((await c.OutOfSync(Guid.NewGuid())).Result);
+
+        _conn.Connection = null;
+        Assert.Equal(503, Status(await c.OutOfSync(Guid.NewGuid())));
+    }
 }
