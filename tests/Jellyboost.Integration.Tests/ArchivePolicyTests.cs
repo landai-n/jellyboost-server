@@ -203,9 +203,9 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
     }
 
     [Fact]
-    public async Task InProgressAndNextUp_ProtectTheSeasonBeingWatched()
+    public async Task InProgressAndNextUp_ProtectTheSeasonBeingWatched_UntilItIsAbandoned()
     {
-        var shows = await MakeSeriesAsync("pol-tv-watching", [("Mid Episode", [3, 2]), ("Between Seasons", [2, 2]), ("Finished", [2, 2]), ("Untouched", [2, 2])]);
+        var shows = await MakeSeriesAsync("pol-tv-watching", [("Mid Episode", [3, 2]), ("Between Seasons", [2, 2]), ("Finished", [2, 2]), ("Untouched", [2, 2]), ("Abandoned Mid", [2, 2]), ("Abandoned Between", [2, 2])]);
         foreach (var e in shows.SelectMany(s => s.Episodes))
         {
             await AgeAsync(e, 200);
@@ -213,20 +213,20 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
 
         var admin = Admin;
         var longAgo = DateTime.UtcNow.AddDays(-150);
+        var lately = DateTime.UtcNow.AddDays(-10);
 
-        // finished season 1, stopped halfway through an episode of season 2
+        // finished season 1 long ago, stopped halfway through an episode of season 2 lately
         foreach (var e in shows[0].Episodes.Where(e => e.ParentIndexNumber == 1))
         {
             Save(admin, e, d => MarkPlayed(d, longAgo));
         }
 
-        var mid = shows[0].Episodes.Single(e => e.ParentIndexNumber == 2 && e.IndexNumber == 1);
-        Save(admin, mid, d => MarkPaused(d, longAgo));
+        Save(admin, shows[0].Episodes.Single(e => e.ParentIndexNumber == 2 && e.IndexNumber == 1), d => MarkPaused(d, lately));
 
-        // watched all of season 1 and nothing of season 2: Next Up is season 2 episode 1
+        // finished season 1 lately, nothing of season 2: Next Up is season 2 episode 1
         foreach (var e in shows[1].Episodes.Where(e => e.ParentIndexNumber == 1))
         {
-            Save(admin, e, d => MarkPlayed(d, longAgo));
+            Save(admin, e, d => MarkPlayed(d, lately));
         }
 
         // watched everything
@@ -235,15 +235,28 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
             Save(admin, e, d => MarkPlayed(d, longAgo));
         }
 
+        // the same two situations, but nobody came back for 150 days: abandoned, they no longer protect
+        foreach (var e in shows[4].Episodes.Where(e => e.ParentIndexNumber == 1))
+        {
+            Save(admin, e, d => MarkPlayed(d, longAgo));
+        }
+
+        Save(admin, shows[4].Episodes.Single(e => e.ParentIndexNumber == 2 && e.IndexNumber == 1), d => MarkPaused(d, longAgo));
+        foreach (var e in shows[5].Episodes.Where(e => e.ParentIndexNumber == 1))
+        {
+            Save(admin, e, d => MarkPlayed(d, longAgo));
+        }
+
         var ev = await Policy.PreviewAsync(CancellationToken.None);
 
         Assert.Equal("in-progress", Excluded(ev, shows[0].Seasons[1]).Reason);
         Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[0].Seasons[0]));
-        Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[1].Seasons[0])); // done with it, and the next one is the one waiting
         Assert.Equal("next-up", Excluded(ev, shows[1].Seasons[1]).Reason);
         Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[2].Seasons[0]) && c.Reason == "idle");
         Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[2].Seasons[1]) && c.Reason == "idle");
         Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[3].Seasons[1]) && c.Reason == "never-played");
+        Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[4].Seasons[1]));
+        Assert.Contains(ev.Candidates, c => c.ItemId.Equals(shows[5].Seasons[1]));
     }
 
     [Fact]
@@ -256,7 +269,7 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
         ghost.SetPermission(PermissionKind.IsDisabled, true);
         await Users.UpdateUserAsync(ghost);
         Save(ghost, movies[0].Item, d => MarkPaused(d, DateTime.UtcNow.AddDays(-150)));
-        Save(Admin, movies[1].Item, d => MarkPaused(d, DateTime.UtcNow.AddDays(-150)));
+        Save(Admin, movies[1].Item, d => MarkPaused(d, DateTime.UtcNow.AddDays(-10)));
 
         var ev = await Policy.PreviewAsync(CancellationToken.None);
 

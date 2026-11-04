@@ -185,7 +185,7 @@ public sealed class ArchivePolicy : IDisposable
         var alreadyArchived = 0;
         var activeJobs = await _store.ActiveAsync(cancellationToken).ConfigureAwait(false);
         var jobFiles = activeJobs.Select(j => j.FileId).ToHashSet();
-        var watch = await LoadWatchAsync(cancellationToken).ConfigureAwait(false);
+        var watch = await LoadWatchAsync(now.AddDays(-settings.UnplayedDays), cancellationToken).ConfigureAwait(false);
 
         var eligible = new List<Work>();
         foreach (var unit in units)
@@ -331,7 +331,8 @@ public sealed class ArchivePolicy : IDisposable
         return selected.OrderBy(w => w.Unit.AddedAt).ThenBy(w => w.Unit.Title, StringComparer.Ordinal).ToList();
     }
 
-    private async Task<Watch> LoadWatchAsync(CancellationToken ct)
+    /// <param name="staleBefore">Watching that stopped before this is abandoned: it no longer protects (in progress, Next Up).</param>
+    private async Task<Watch> LoadWatchAsync(DateTime staleBefore, CancellationToken ct)
     {
         var users = _users.GetUsers().ToList();
         var userIds = users.Select(u => u.Id).ToHashSet();
@@ -361,18 +362,18 @@ public sealed class ArchivePolicy : IDisposable
                 watch.AddFavorite(row.ItemId);
             }
 
-            if (row.PlaybackPositionTicks > 0 && !row.Played && activeIds.Contains(row.UserId))
+            if (row.PlaybackPositionTicks > 0 && !row.Played && activeIds.Contains(row.UserId) && row.LastPlayedDate >= staleBefore)
             {
                 watch.AddInProgress(row.ItemId);
             }
         }
 
-        // Next Up: the episode each active user would watch next, in every series they started
+        // Next Up: the episode each active user would watch next, in every series they watched lately
         foreach (var user in active)
         {
             ct.ThrowIfCancellationRequested();
             var nextUp = _tvSeries.GetNextUp(
-                new NextUpQuery { User = user, EnableResumable = true, EnableTotalRecordCount = false },
+                new NextUpQuery { User = user, EnableResumable = true, EnableTotalRecordCount = false, NextUpDateCutoff = staleBefore },
                 new DtoOptions(false));
             foreach (var episode in nextUp.Items.OfType<Episode>())
             {
