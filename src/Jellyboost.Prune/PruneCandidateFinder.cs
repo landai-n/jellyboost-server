@@ -21,7 +21,7 @@ namespace Jellyboost.Prune;
 /// <param name="AddedAt">When it was added (a season: its newest episode), UTC.</param>
 /// <param name="LastPlayedAt">The latest real play by anyone (manual "mark as played" dates ignored), UTC.</param>
 /// <param name="Tier"><c>sts</c>, <c>lts</c> or <c>mixed</c>.</param>
-/// <param name="Reason">Null for a candidate; otherwise why it is left alone (<c>favorite</c>, <c>in-progress</c>, <c>request</c>, <c>kept</c>, <c>too-new</c>, <c>moving</c>...).</param>
+/// <param name="Reason">Null for a candidate; otherwise why it is left alone (<c>favorite</c>, <c>in-progress</c>, <c>request</c>, <c>kept</c>, <c>kept-forever</c>, <c>too-new</c>, <c>moving</c>...).</param>
 /// <param name="Detail">More on the reason (a user name, a number of days).</param>
 public sealed record PruneUnit(
     string Kind,
@@ -64,6 +64,7 @@ public sealed class PruneCandidateFinder
     private readonly ArchiveRequestPlanner _planner;
     private readonly ArchiveWatchLoader _watchLoader;
     private readonly PruneNoticeStore _notices;
+    private readonly PruneKeepForeverStore _keepForever;
 
     /// <summary>Initializes a new instance of the <see cref="PruneCandidateFinder"/> class.</summary>
     /// <param name="libraryManager">The library manager.</param>
@@ -73,6 +74,7 @@ public sealed class PruneCandidateFinder
     /// <param name="planner">The planner (files of an item).</param>
     /// <param name="watchLoader">Everybody's plays, favourites, Next Up and watchlists.</param>
     /// <param name="notices">The notices (kept titles).</param>
+    /// <param name="keepForever">The titles kept forever.</param>
     public PruneCandidateFinder(
         ILibraryManager libraryManager,
         IServerConfigurationManager config,
@@ -80,7 +82,8 @@ public sealed class PruneCandidateFinder
         ArchiveJobStore jobs,
         ArchiveRequestPlanner planner,
         ArchiveWatchLoader watchLoader,
-        PruneNoticeStore notices)
+        PruneNoticeStore notices,
+        PruneKeepForeverStore keepForever)
     {
         _libraryManager = libraryManager;
         _config = config;
@@ -89,7 +92,11 @@ public sealed class PruneCandidateFinder
         _planner = planner;
         _watchLoader = watchLoader;
         _notices = notices;
+        _keepForever = keepForever;
     }
+
+    private static PruneKeepForever? ForeverOf(ArchiveUnit unit, Dictionary<Guid, PruneKeepForever> forever)
+        => forever.GetValueOrDefault(unit.Id) ?? (unit.SeriesId is { } seriesId ? forever.GetValueOrDefault(seriesId) : null);
 
     /// <summary>Looks at the whole library.</summary>
     /// <param name="settings">The settings.</param>
@@ -113,6 +120,8 @@ public sealed class PruneCandidateFinder
             .Where(n => n.State == PruneNotice.Kept && n.ResolvedAt is { } at && at > now - KeepLasts)
             .GroupBy(n => n.ItemId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(n => n.ResolvedAt).First());
+
+        var forever = (await _keepForever.ActiveAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(k => k.ItemId);
 
         var found = new List<PruneUnit>();
         foreach (var unit in units)
@@ -140,7 +149,13 @@ public sealed class PruneCandidateFinder
 
             string? reason = null;
             string? detail = null;
-            if (rows.Any(r => r is { Tier: StorageTier.Archiving or StorageTier.LtsDraining or StorageTier.Restoring or StorageTier.StsDraining }))
+            if (ForeverOf(unit, forever) is { } always)
+            {
+                // kept forever (the movie, the season or its series): nothing else matters, and archiving is not affected
+                reason = "kept-forever";
+                detail = always.UserName;
+            }
+            else if (rows.Any(r => r is { Tier: StorageTier.Archiving or StorageTier.LtsDraining or StorageTier.Restoring or StorageTier.StsDraining }))
             {
                 reason = "moving";
             }

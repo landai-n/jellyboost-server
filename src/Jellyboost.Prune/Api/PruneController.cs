@@ -25,12 +25,15 @@ public class PruneController : ControllerBase
 
     private readonly PruneService _service;
     private readonly ILibraryManager _libraryManager;
+    private readonly IUserManager _users;
 
     /// <summary>Initializes a new instance of the <see cref="PruneController"/> class.</summary>
     /// <param name="service">The pruning service.</param>
     /// <param name="libraryManager">The library manager (names of seasons).</param>
-    public PruneController(PruneService service, ILibraryManager libraryManager)
+    /// <param name="users">The user manager (what a user can see).</param>
+    public PruneController(PruneService service, ILibraryManager libraryManager, IUserManager users)
     {
+        _users = users;
         _service = service;
         _libraryManager = libraryManager;
     }
@@ -54,7 +57,8 @@ public class PruneController : ControllerBase
         var canKeep = _service.CanKeep(userId, IsAdministrator);
         var now = DateTime.UtcNow;
         var notices = await _service.GetVisibleNoticesAsync(userId, HttpContext.RequestAborted).ConfigureAwait(false);
-        return new JellyboostPruneNotices { CanKeep = canKeep, Notices = notices.Select(n => Map(n, now, canKeep, false)).ToArray() };
+        var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        return new JellyboostPruneNotices { CanKeep = canKeep, Notices = notices.Select(n => Map(n, now, canKeep, false, forever)).ToArray() };
     }
 
     /// <summary>Keeps a title: it stays, and the next candidate takes its place with a fresh countdown.</summary>
@@ -83,13 +87,14 @@ public class PruneController : ControllerBase
         }
 
         var result = await _service.KeepAsync(noticeId, userId, HttpContext.RequestAborted).ConfigureAwait(false);
+        var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         var now = DateTime.UtcNow;
         return result.Outcome switch
         {
             "kept" or "already-kept" => new JellyboostPruneKeepResult
             {
-                Kept = Map(result.Notice!, now, true, IsAdministrator),
-                Replacements = result.Replacements.Select(n => Map(n, now, true, IsAdministrator)).ToArray(),
+                Kept = Map(result.Notice!, now, true, IsAdministrator, forever),
+                Replacements = result.Replacements.Select(n => Map(n, now, true, IsAdministrator, forever)).ToArray(),
             },
             "not-found" => NotFound(),
             _ => Conflict("The title is no longer leaving."),
@@ -116,12 +121,139 @@ public class PruneController : ControllerBase
         }
 
         var result = await _service.UndoKeepAsync(noticeId, HttpContext.RequestAborted).ConfigureAwait(false);
+        var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         return result.Outcome switch
         {
-            "undone" => Map(result.Notice!, DateTime.UtcNow, true, IsAdministrator),
+            "undone" => Map(result.Notice!, DateTime.UtcNow, true, IsAdministrator, forever),
             "not-found" => NotFound(),
             _ => Conflict("This title was not kept recently."),
         };
+    }
+
+    /// <summary>Gets where a title stands with "Keep forever" (a movie, a series, a season, or an episode, which answers for its season).</summary>
+    /// <param name="itemId">The title.</param>
+    /// <response code="200">State returned.</response>
+    /// <response code="404">Not a movie, series, season or episode the user can see.</response>
+    /// <returns>The state.</returns>
+    [HttpGet("KeepForever/{itemId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<JellyboostPruneKeepForeverState>> GetKeepForever([FromRoute] Guid itemId)
+    {
+        if (UserId is not { } userId)
+        {
+            return Forbid();
+        }
+
+        var state = await _service.GetKeepForeverStateAsync(itemId, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (state is null || !CanSee(state.Item, userId))
+        {
+            return NotFound();
+        }
+
+        return MapState(state, userId, []);
+    }
+
+    /// <summary>Keeps a title forever: pruning never deletes it (a series: all its seasons, future ones too). Notices announced for it are withdrawn.</summary>
+    /// <param name="itemId">The title.</param>
+    /// <response code="200">Kept (or already kept).</response>
+    /// <response code="403">The user may not keep titles.</response>
+    /// <response code="404">Not a movie, series, season or episode the user can see.</response>
+    /// <returns>The state, with the notices that took the place of those withdrawn.</returns>
+    [HttpPost("KeepForever/{itemId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<JellyboostPruneKeepForeverState>> SetKeepForever([FromRoute] Guid itemId)
+    {
+        if (UserId is not { } userId || !_service.CanKeep(userId, IsAdministrator))
+        {
+            return Forbid();
+        }
+
+        var current = await _service.GetKeepForeverStateAsync(itemId, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (current is null || !CanSee(current.Item, userId))
+        {
+            return NotFound();
+        }
+
+        var result = await _service.SetKeepForeverAsync(itemId, userId, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (result.State is null)
+        {
+            return NotFound();
+        }
+
+        var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        var now = DateTime.UtcNow;
+        return MapState(result.State, userId, result.Replacements.Select(n => Map(n, now, true, IsAdministrator, forever)).ToArray());
+    }
+
+    /// <summary>Lets a title be pruned again. A season kept through its series is released by releasing the series.</summary>
+    /// <param name="itemId">The title.</param>
+    /// <response code="200">Released.</response>
+    /// <response code="403">The user may not keep titles.</response>
+    /// <response code="404">Not a movie, series, season or episode the user can see.</response>
+    /// <response code="409">The title is not kept, or only through its series.</response>
+    /// <returns>The state.</returns>
+    [HttpDelete("KeepForever/{itemId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<JellyboostPruneKeepForeverState>> RemoveKeepForever([FromRoute] Guid itemId)
+    {
+        if (UserId is not { } userId || !_service.CanKeep(userId, IsAdministrator))
+        {
+            return Forbid();
+        }
+
+        var current = await _service.GetKeepForeverStateAsync(itemId, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (current is null)
+        {
+            // an administrator can still clear the flag of a title the library lost
+            if (IsAdministrator && await _service.RemoveKeepForeverFlagAsync(itemId, userId, HttpContext.RequestAborted).ConfigureAwait(false))
+            {
+                return new JellyboostPruneKeepForeverState { ItemId = itemId, Enabled = _service.GetSettings().Enabled, CanChange = true };
+            }
+
+            return NotFound();
+        }
+
+        if (!CanSee(current.Item, userId))
+        {
+            return NotFound();
+        }
+
+        var result = await _service.RemoveKeepForeverAsync(itemId, userId, HttpContext.RequestAborted).ConfigureAwait(false);
+        return result.Outcome switch
+        {
+            "removed" => MapState(result.State!, userId, []),
+            "inherited" => Conflict("This season is kept forever with its series."),
+            "not-kept" => Conflict("This title is not kept forever."),
+            _ => NotFound(),
+        };
+    }
+
+    /// <summary>Gets every title kept forever, and the ones released, newest change first.</summary>
+    /// <response code="200">List returned.</response>
+    /// <returns>The entries.</returns>
+    [HttpGet("KeepForever")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<JellyboostPruneKeepForeverEntry[]>> GetKeepForeverList()
+    {
+        var all = await _service.GetKeepForeverAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        return all.Select(k => new JellyboostPruneKeepForeverEntry
+        {
+            ItemId = k.ItemId,
+            Kind = k.Kind,
+            Title = k.Title,
+            KeptByName = k.UserName,
+            KeptAt = k.CreatedAt,
+            Active = k.RemovedAt is null,
+            RemovedByName = k.RemovedByName,
+            RemovedAt = k.RemovedAt,
+        }).ToArray();
     }
 
     /// <summary>Gets the dry run: space, what would be announced now, the candidates after that, and what is left alone and why.</summary>
@@ -133,6 +265,7 @@ public class PruneController : ControllerBase
     public async Task<ActionResult<JellyboostPrunePreview>> GetPreview()
     {
         var now = DateTime.UtcNow;
+        var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         var p = await _service.PreviewAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         return new JellyboostPrunePreview
         {
@@ -150,7 +283,7 @@ public class PruneController : ControllerBase
             WouldAnnounce = p.Plan.WouldAnnounce.Select(Map).ToArray(),
             NextInLine = p.NextInLine.Select(Map).ToArray(),
             Excluded = p.Excluded.Select(Map).ToArray(),
-            Pending = p.Pending.Select(n => Map(n, now, true, true)).ToArray(),
+            Pending = p.Pending.Select(n => Map(n, now, true, true, forever)).ToArray(),
         };
     }
 
@@ -198,9 +331,26 @@ public class PruneController : ControllerBase
     public async Task<ActionResult<JellyboostPruneNotice[]>> GetLog([FromQuery] int limit = 200)
     {
         var now = DateTime.UtcNow;
+        var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         var log = await _service.GetLogAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-        return log.Take(Math.Clamp(limit, 1, 1000)).Select(n => Map(n, now, true, true)).ToArray();
+        return log.Take(Math.Clamp(limit, 1, 1000)).Select(n => Map(n, now, true, true, forever)).ToArray();
     }
+
+    private bool CanSee(MediaBrowser.Controller.Entities.BaseItem item, Guid userId)
+        => IsAdministrator || (_users.GetUserById(userId) is { } user && item.IsVisibleStandalone(user));
+
+    private JellyboostPruneKeepForeverState MapState(PruneKeepForeverState s, Guid userId, JellyboostPruneNotice[] replacements) => new()
+    {
+        ItemId = s.Item.Id,
+        Kind = s.Kind,
+        Enabled = _service.GetSettings().Enabled,
+        Kept = s.Kept,
+        Inherited = s.Inherited,
+        CanChange = _service.CanKeep(userId, IsAdministrator),
+        KeptByName = s.Flag?.UserName,
+        KeptAt = s.Flag?.CreatedAt,
+        Replacements = replacements,
+    };
 
     private static JellyboostPruneUnit Map(PruneUnit u) => new()
     {
@@ -216,7 +366,7 @@ public class PruneController : ControllerBase
         Detail = u.Detail,
     };
 
-    private JellyboostPruneNotice Map(PruneNotice n, DateTime now, bool canKeep, bool admin) => new()
+    private JellyboostPruneNotice Map(PruneNotice n, DateTime now, bool canKeep, bool admin, HashSet<Guid> forever) => new()
     {
         SeriesName = n.Kind == "season" ? (_libraryManager.GetItemById(n.ItemId) as Season)?.SeriesName : null,
         SeasonNumber = n.Kind == "season" ? (_libraryManager.GetItemById(n.ItemId) as Season)?.IndexNumber : null,
@@ -237,5 +387,7 @@ public class PruneController : ControllerBase
         Reason = admin ? n.Reason : null,
         Note = admin ? n.Note : null,
         FreedBytes = admin ? n.FreedBytes : 0,
+        KeptForever = forever.Contains(n.ItemId) || (n.SeriesId is { } sid && forever.Contains(sid)),
+        CanKeepForever = canKeep && n.State == PruneNotice.Pending && !(forever.Contains(n.ItemId) || (n.SeriesId is { } sid2 && forever.Contains(sid2))),
     };
 }

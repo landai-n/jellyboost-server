@@ -321,6 +321,42 @@ namespace Jellyboost.Data.Migrations
                     b.ToTable("PlayedMarks", (string)null);
                 });
 
+            modelBuilder.Entity("Jellyboost.Data.Entities.PruneKeepForever", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RemovedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RemovedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RemovedByName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserName")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ItemId");
+
+                    b.ToTable("PruneKeepForever", (string)null);
+                });
+
             modelBuilder.Entity("Jellyboost.Data.Entities.PruneNotice", b =>
                 {
                     b.Property<Guid>("Id")

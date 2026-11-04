@@ -59,6 +59,71 @@ public class JellyboostPruneNotice
 
     /// <summary>Gets or sets the kept notice this one replaces.</summary>
     public Guid? ReplacesNoticeId { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the calling user may keep this title forever (and it is not yet).</summary>
+    public bool CanKeepForever { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether this title is kept forever (a season: or its series).</summary>
+    public bool KeptForever { get; set; }
+}
+
+/// <summary>Where a title stands with "Keep forever" (what the Keep forever button reads and what changing it returns).</summary>
+public class JellyboostPruneKeepForeverState
+{
+    /// <summary>Gets or sets the title the flag lives on: the movie, the series or the season (an episode resolves to its season).</summary>
+    public Guid ItemId { get; set; }
+
+    /// <summary>Gets or sets <c>movie</c>, <c>series</c> or <c>season</c>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets a value indicating whether automatic pruning is switched on (the button is hidden otherwise).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether pruning will never delete it.</summary>
+    public bool Kept { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether it is only kept through its series (release the series instead).</summary>
+    public bool Inherited { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the calling user may change it.</summary>
+    public bool CanChange { get; set; }
+
+    /// <summary>Gets or sets who kept it.</summary>
+    public string? KeptByName { get; set; }
+
+    /// <summary>Gets or sets when it was kept (UTC).</summary>
+    public DateTime? KeptAt { get; set; }
+
+    /// <summary>Gets or sets the notices announced in place of those withdrawn by setting it (empty otherwise).</summary>
+    public JellyboostPruneNotice[] Replacements { get; set; } = [];
+}
+
+/// <summary>One entry of the "Keep forever" list (administrators).</summary>
+public class JellyboostPruneKeepForeverEntry
+{
+    /// <summary>Gets or sets the movie, series or season.</summary>
+    public Guid ItemId { get; set; }
+
+    /// <summary>Gets or sets <c>movie</c>, <c>series</c> or <c>season</c>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the title (a season: "Series S01").</summary>
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets who kept it.</summary>
+    public string? KeptByName { get; set; }
+
+    /// <summary>Gets or sets when it was kept (UTC).</summary>
+    public DateTime KeptAt { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether it is kept now.</summary>
+    public bool Active { get; set; }
+
+    /// <summary>Gets or sets who released it.</summary>
+    public string? RemovedByName { get; set; }
+
+    /// <summary>Gets or sets when it was released (UTC).</summary>
+    public DateTime? RemovedAt { get; set; }
 }
 
 /// <summary>The notices a user may see.</summary>

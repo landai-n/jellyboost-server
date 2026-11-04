@@ -17,6 +17,7 @@ public static class PruneServiceCollectionExtensions
     public static IServiceCollection AddJellyboostPrune(this IServiceCollection services)
     {
         services.TryAddSingleton<PruneNoticeStore>();
+        services.TryAddSingleton<PruneKeepForeverStore>();
         services.TryAddSingleton<PruneSpaceReader>();
         services.TryAddSingleton<PruneCandidateFinder>();
         services.TryAddSingleton<PruneExecutor>();

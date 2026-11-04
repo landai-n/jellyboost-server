@@ -4,6 +4,9 @@ using Jellyboost.Data.Entities;
 using Jellyboost.Prune.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
@@ -55,6 +58,20 @@ public sealed record PruneRunResult(bool Ran, string? Blocked, int Announced, in
 /// <param name="Replacements">The notices announced to free the same space.</param>
 public sealed record PruneKeepResult(string Outcome, PruneNotice? Notice, IReadOnlyList<PruneNotice> Replacements);
 
+/// <summary>Where a title stands with "Keep forever".</summary>
+/// <param name="Item">The title the flag lives on: the movie, the series or the season (an episode resolves to its season).</param>
+/// <param name="Kind"><c>movie</c>, <c>series</c> or <c>season</c>.</param>
+/// <param name="Kept">True when pruning will never delete it, whether flagged itself or through its series.</param>
+/// <param name="Inherited">True when only the series is flagged (a season then cannot be released on its own).</param>
+/// <param name="Flag">The flag that protects it (its own, or the series').</param>
+public sealed record PruneKeepForeverState(BaseItem Item, string Kind, bool Kept, bool Inherited, PruneKeepForever? Flag);
+
+/// <summary>The outcome of changing "Keep forever".</summary>
+/// <param name="Outcome"><c>set</c>, <c>already</c>, <c>removed</c>, <c>not-kept</c>, <c>inherited</c> or <c>not-found</c>.</param>
+/// <param name="State">The state afterwards.</param>
+/// <param name="Replacements">The notices announced in place of those withdrawn.</param>
+public sealed record PruneKeepForeverResult(string Outcome, PruneKeepForeverState? State, IReadOnlyList<PruneNotice> Replacements);
+
 /// <summary>
 /// The automatic pruning. When total free space (STS plus LTS) drops under the low mark it announces the oldest, least watched
 /// titles nobody cares about; a week later it deletes them unless somebody kept them or space came back.
@@ -67,6 +84,7 @@ public sealed class PruneService : IDisposable
     private readonly ILibraryManager _libraryManager;
     private readonly ArchiveInventory _inventory;
     private readonly PruneNoticeStore _notices;
+    private readonly PruneKeepForeverStore _keepForever;
     private readonly PruneCandidateFinder _finder;
     private readonly PruneExecutor _executor;
     private readonly PruneSpaceReader _space;
@@ -80,6 +98,7 @@ public sealed class PruneService : IDisposable
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="inventory">The inventory (queued LTS deletes).</param>
     /// <param name="notices">The notice store.</param>
+    /// <param name="keepForever">The titles kept forever.</param>
     /// <param name="finder">The candidate finder.</param>
     /// <param name="executor">The executor.</param>
     /// <param name="space">The free-space reader.</param>
@@ -91,6 +110,7 @@ public sealed class PruneService : IDisposable
         ILibraryManager libraryManager,
         ArchiveInventory inventory,
         PruneNoticeStore notices,
+        PruneKeepForeverStore keepForever,
         PruneCandidateFinder finder,
         PruneExecutor executor,
         PruneSpaceReader space,
@@ -102,6 +122,7 @@ public sealed class PruneService : IDisposable
         _libraryManager = libraryManager;
         _inventory = inventory;
         _notices = notices;
+        _keepForever = keepForever;
         _finder = finder;
         _executor = executor;
         _space = space;
@@ -431,6 +452,178 @@ public sealed class PruneService : IDisposable
                 },
                 ct).ConfigureAwait(false))!;
             return new PruneKeepResult("undone", notice, []);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // ---------------------------------------------------------------- keep forever
+
+    /// <summary>Gets every "Keep forever" row, newest change first: kept now, and released (the history).</summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The flags.</returns>
+    public Task<IReadOnlyList<PruneKeepForever>> GetKeepForeverAsync(CancellationToken ct) => _keepForever.AllAsync(ct);
+
+    /// <summary>Gets the ids of the titles kept now.</summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The ids.</returns>
+    public async Task<HashSet<Guid>> GetKeepForeverIdsAsync(CancellationToken ct)
+        => (await _keepForever.ActiveAsync(ct).ConfigureAwait(false)).Select(k => k.ItemId).ToHashSet();
+
+    /// <summary>Finds where a movie, series, season or episode stands with "Keep forever" (an episode answers for its season).</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The state, or null when the item is not a movie, a series, a season or an episode of the library.</returns>
+    public async Task<PruneKeepForeverState?> GetKeepForeverStateAsync(Guid itemId, CancellationToken ct)
+    {
+        var item = _libraryManager.GetItemById(itemId);
+        if (item is Episode episode)
+        {
+            item = _libraryManager.GetItemById(episode.SeasonId);
+        }
+
+        var kind = item switch
+        {
+            Movie => "movie",
+            Series => "series",
+            Season => "season",
+            _ => null,
+        };
+        if (item is null || kind is null)
+        {
+            return null;
+        }
+
+        var own = await _keepForever.GetAsync(item.Id, ct).ConfigureAwait(false);
+        if (own is not null)
+        {
+            return new PruneKeepForeverState(item, kind, true, false, own);
+        }
+
+        if (item is Season season && season.SeriesId != Guid.Empty && await _keepForever.GetAsync(season.SeriesId, ct).ConfigureAwait(false) is { } seriesFlag)
+        {
+            return new PruneKeepForeverState(item, kind, true, true, seriesFlag);
+        }
+
+        return new PruneKeepForeverState(item, kind, false, false, null);
+    }
+
+    /// <summary>
+    /// Keeps a title forever: pruning never deletes it (archiving still may move it). Notices already announced for it (a series: for
+    /// any of its seasons) are withdrawn and the next candidates take their place at once. The caller checks the right.
+    /// </summary>
+    /// <param name="itemId">The movie, series, season or episode.</param>
+    /// <param name="userId">Who keeps it.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <param name="at">The current time (UTC); tests pass their own.</param>
+    /// <returns>The result.</returns>
+    public async Task<PruneKeepForeverResult> SetKeepForeverAsync(Guid itemId, Guid userId, CancellationToken ct, DateTime? at = null)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = at ?? DateTime.UtcNow;
+            var state = await GetKeepForeverStateAsync(itemId, ct).ConfigureAwait(false);
+            if (state is null)
+            {
+                return new PruneKeepForeverResult("not-found", null, []);
+            }
+
+            if (state.Kept)
+            {
+                return new PruneKeepForeverResult("already", state, []);
+            }
+
+            var name = _users.GetUserById(userId)?.Username;
+            var title = state.Item is Season season ? $"{season.SeriesName} S{season.IndexNumber ?? 0:00}" : state.Item.Name;
+            await _keepForever.AddAsync(
+                new PruneKeepForever { ItemId = state.Item.Id, Kind = state.Kind, Title = title, UserId = userId, UserName = name, CreatedAt = now },
+                ct).ConfigureAwait(false);
+
+            // the countdowns of what it covers stop now
+            var covered = (await _notices.PendingAsync(ct).ConfigureAwait(false))
+                .Where(n => n.ItemId == state.Item.Id || (state.Kind == "series" && n.SeriesId == state.Item.Id))
+                .ToList();
+            foreach (var notice in covered)
+            {
+                await _notices.UpdateAsync(
+                    notice.Id,
+                    n =>
+                    {
+                        n.State = PruneNotice.CancelledBySystem;
+                        n.ResolvedAt = now;
+                        n.ResolvedBy = userId;
+                        n.ResolvedByName = name;
+                        n.Reason = "kept-forever";
+                        n.Note = null;
+                    },
+                    ct).ConfigureAwait(false);
+            }
+
+            var replacements = new List<PruneNotice>();
+            var settings = GetSettings();
+            if (covered.Count > 0 && settings.Enabled && _space.Read() is { Known: true } space)
+            {
+                replacements.AddRange((await PlanAsync(settings, space, now, true, false, covered[0].Id, ct).ConfigureAwait(false)).Created);
+            }
+
+            return new PruneKeepForeverResult("set", await GetKeepForeverStateAsync(itemId, ct).ConfigureAwait(false), replacements);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Lets a title be pruned again. Nothing is announced at once: the next pass decides.</summary>
+    /// <param name="itemId">The movie, series, season or episode.</param>
+    /// <param name="userId">Who releases it.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <param name="at">The current time (UTC); tests pass their own.</param>
+    /// <returns>The result; <c>inherited</c> when only the series is kept (release the series), <c>not-kept</c> when nothing was set.</returns>
+    public async Task<PruneKeepForeverResult> RemoveKeepForeverAsync(Guid itemId, Guid userId, CancellationToken ct, DateTime? at = null)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var state = await GetKeepForeverStateAsync(itemId, ct).ConfigureAwait(false);
+            if (state is null)
+            {
+                return new PruneKeepForeverResult("not-found", null, []);
+            }
+
+            if (!state.Kept)
+            {
+                return new PruneKeepForeverResult("not-kept", state, []);
+            }
+
+            if (state.Inherited)
+            {
+                return new PruneKeepForeverResult("inherited", state, []);
+            }
+
+            await _keepForever.RemoveAsync(state.Item.Id, userId, _users.GetUserById(userId)?.Username, at ?? DateTime.UtcNow, ct).ConfigureAwait(false);
+            return new PruneKeepForeverResult("removed", await GetKeepForeverStateAsync(itemId, ct).ConfigureAwait(false), []);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Removes a flag by its id, even when the title is no longer in the library (administrators clean up).</summary>
+    /// <param name="itemId">The flagged movie, series or season.</param>
+    /// <param name="userId">Who releases it.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>True when a flag was removed.</returns>
+    public async Task<bool> RemoveKeepForeverFlagAsync(Guid itemId, Guid userId, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await _keepForever.RemoveAsync(itemId, userId, _users.GetUserById(userId)?.Username, DateTime.UtcNow, ct).ConfigureAwait(false) is not null;
         }
         finally
         {

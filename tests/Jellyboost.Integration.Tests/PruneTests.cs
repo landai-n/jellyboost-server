@@ -60,6 +60,8 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         _pf = factory;
     }
 
+    private ArchivePolicy ArchivePolicyService => _f.Services.GetRequiredService<ArchivePolicy>();
+
     private PruneService Prune => _f.Services.GetRequiredService<PruneService>();
 
     private PruneNoticeStore Notices => _f.Services.GetRequiredService<PruneNoticeStore>();
@@ -806,6 +808,251 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         Assert.NotNull(Library.GetItemById(shows[0].Episodes.First(e => e.ParentIndexNumber == 2).Id));
     }
 
+    // ---------------------------------------------------------------- keep forever
+
+    [Fact]
+    public async Task KeepForever_Movie_IsNeverAnnounced_UnsetRestoresIt_AndArchivingIsNotAffected()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-kf", ["Kf1 (2001)", "Kf2 (2002)", "Kf3 (2003)", "Kf4 (2004)"]);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            await AgeAsync(movies[i].Item, 400 - (i * 10));
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 99_500, ltsFree: 99_500); // two titles must go
+        var set = await Prune.SetKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None);
+        Assert.Equal("set", set.Outcome);
+        Assert.Equal("movie", set.State!.Kind);
+        Assert.Equal("already", (await Prune.SetKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None)).Outcome);
+
+        await Prune.RunAsync(false, CancellationToken.None);
+
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal([movies[1].Item.Id, movies[2].Item.Id], pending.Select(n => n.ItemId).OrderBy(id => movies.FindIndex(m => m.Item.Id == id)));
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+        var excluded = preview.Excluded.Single(u => u.ItemId == movies[0].Item.Id);
+        Assert.Equal("kept-forever", excluded.Reason);
+        Assert.Equal(Admin.Username, excluded.Detail);
+
+        // pruning day: even a (stale) notice for it would be withdrawn, never executed
+        var stale = new PruneNotice { Id = Guid.NewGuid(), Kind = "movie", ItemId = movies[0].Item.Id, Title = "Kf1", Bytes = 50_000, AnnouncedAt = DateTime.UtcNow.AddDays(-8), PruneAt = DateTime.UtcNow.AddDays(-1), State = PruneNotice.Pending };
+        await Notices.AddAsync([stale], CancellationToken.None);
+        await Prune.RunAsync(false, CancellationToken.None);
+        Assert.True(File.Exists(movies[0].Path));
+        var staleNow = await Notices.GetAsync(stale.Id, CancellationToken.None);
+        Assert.Equal("kept-forever", staleNow!.Reason);
+
+        // archiving still sees it: only deletion is prevented
+        var policy = await ArchivePolicyService.EvaluateAsync(new ArchivePolicySettings(true, 90, 60, "all", 20), DateTime.UtcNow, CancellationToken.None);
+        Assert.Contains(policy.Candidates, c => c.ItemId.Equals(movies[0].Item.Id));
+
+        // released: it is a candidate again, and the history remembers
+        var removed = await Prune.RemoveKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None);
+        Assert.Equal("removed", removed.Outcome);
+        Assert.Equal("not-kept", (await Prune.RemoveKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None)).Outcome);
+        Assert.Contains((await Prune.PreviewAsync(CancellationToken.None)).NextInLine, u => u.ItemId == movies[0].Item.Id);
+        var history = Assert.Single(await Prune.GetKeepForeverAsync(CancellationToken.None));
+        Assert.Equal(Admin.Username, history.RemovedByName);
+        Assert.NotNull(history.RemovedAt);
+    }
+
+    [Fact]
+    public async Task KeepForever_Series_CoversEverySeason_EvenOneAddedLater()
+    {
+        var shows = await MakeSeriesAsync("pr-tv-kf", [("Forever Show", [2]), ("Other Show", [2])], 60_000);
+        foreach (var e in shows[0].Episodes)
+        {
+            await AgeAsync(e, 400);
+        }
+
+        foreach (var e in shows[1].Episodes)
+        {
+            await AgeAsync(e, 300);
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 9); // one season is enough
+        Assert.Equal("set", (await Prune.SetKeepForeverAsync(shows[0].SeriesId, Admin.Id, CancellationToken.None)).Outcome);
+
+        // a season that shows up afterwards is covered too
+        var folder = Path.GetDirectoryName(Path.GetDirectoryName(shows[0].Episodes[0].Path))!;
+        var lateFile = Path.Combine(folder, "Season 02", "Forever Show S02E01.mkv");
+        Fake(lateFile, 60_000);
+        await ScanAsync();
+        var late = Assert.IsType<Episode>(Library.FindByPath(lateFile, false));
+        await SeedStreamsAsync(late);
+        await AgeAsync(late, 500);
+
+        await Prune.RunAsync(false, CancellationToken.None);
+
+        var notice = Assert.Single(await Notices.PendingAsync(CancellationToken.None));
+        Assert.Equal(shows[1].Seasons[0], notice.ItemId); // the other show goes, though it is younger
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.Equal("kept-forever", preview.Excluded.Single(u => u.ItemId == shows[0].Seasons[0]).Reason);
+        Assert.Equal("kept-forever", preview.Excluded.Single(u => u.ItemId == late.SeasonId).Reason);
+        Assert.DoesNotContain(preview.NextInLine, u => u.SeriesId == shows[0].SeriesId);
+
+        // an episode answers for its season; a season of a kept series cannot be released alone
+        var state = await Prune.GetKeepForeverStateAsync(shows[0].Episodes[0].Id, CancellationToken.None);
+        Assert.True(state!.Kept);
+        Assert.True(state.Inherited);
+        Assert.Equal("inherited", (await Prune.RemoveKeepForeverAsync(shows[0].Seasons[0], Admin.Id, CancellationToken.None)).Outcome);
+    }
+
+    [Fact]
+    public async Task KeepForever_Season_ProtectsOnlyThatSeason()
+    {
+        var shows = await MakeSeriesAsync("pr-tv-kfs", [("Season Show", [2, 2])], 60_000);
+        foreach (var e in shows[0].Episodes)
+        {
+            await AgeAsync(e, e.ParentIndexNumber == 1 ? 400 : 300);
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 9);
+        await Prune.SetKeepForeverAsync(shows[0].Seasons[0], Admin.Id, CancellationToken.None);
+
+        await Prune.RunAsync(false, CancellationToken.None);
+
+        var notice = Assert.Single(await Notices.PendingAsync(CancellationToken.None));
+        Assert.Equal(shows[0].Seasons[1], notice.ItemId); // season 2 goes, though season 1 is older
+        Assert.False((await Prune.GetKeepForeverStateAsync(shows[0].Seasons[1], CancellationToken.None))!.Kept);
+        Assert.False((await Prune.GetKeepForeverStateAsync(shows[0].SeriesId, CancellationToken.None))!.Kept);
+    }
+
+    [Fact]
+    public async Task KeepForever_OnAnAnnouncedTitle_WithdrawsTheNotice_AndTheNextOneTakesItsPlace()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-kfa", ["Ka1 (2001)", "Ka2 (2002)", "Ka3 (2003)", "Ka4 (2004)"]);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            await AgeAsync(movies[i].Item, 400 - (i * 10));
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 99_500, ltsFree: 99_500);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var first = (await Notices.PendingAsync(CancellationToken.None)).Single(n => n.ItemId == movies[0].Item.Id);
+
+        var result = await Prune.SetKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None);
+
+        var replacement = Assert.Single(result.Replacements);
+        Assert.Equal(movies[2].Item.Id, replacement.ItemId);
+        Assert.Equal(first.Id, replacement.ReplacesNoticeId);
+        Assert.True((replacement.PruneAt - DateTime.UtcNow).TotalDays is > 6.99 and < 7.01, "a full countdown");
+        var withdrawn = (await Notices.GetAsync(first.Id, CancellationToken.None))!;
+        Assert.Equal(PruneNotice.CancelledBySystem, withdrawn.State);
+        Assert.Equal("kept-forever", withdrawn.Reason);
+        Assert.Equal(Admin.Username, withdrawn.ResolvedByName);
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal(2, pending.Count);
+        Assert.DoesNotContain(pending, n => n.ItemId == movies[0].Item.Id);
+    }
+
+    [Fact]
+    public async Task KeepForever_Api_StateRights_AndAdminList()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-kfapi", ["Kapi1 (2001)", "Kapi2 (2002)"]);
+        var shows = await MakeSeriesAsync("pr-tv-kfapi", [("Api Show", [1])], 60_000);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 50);
+        var admin = await CamelClientAsync();
+        var adminId = await UserIdAsync(admin);
+        using (var created = await admin.PostAsJsonAsync("/Users/New", new { Name = "keep-viewer", Password = "viewer-pw-2" }))
+        {
+            Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        }
+
+        using var viewer = await LoginAsync("keep-viewer", "viewer-pw-2");
+        var discover = _f.Services.GetRequiredService<IServerConfigurationManager>().GetConfiguration<JellyboostDiscoverConfiguration>(JellyboostDiscoverConfiguration.Key);
+        var before = discover.RequestUsers.ToList();
+        try
+        {
+            discover.RequestUsers = [adminId.ToString("N")]; // the viewer may not
+            var movieId = movies[0].Item.Id;
+            var seen = await GetJsonAsync(viewer, $"/Jellyboost/Prune/KeepForever/{movieId}");
+            Assert.False(seen.GetProperty("kept").GetBoolean());
+            Assert.False(seen.GetProperty("canChange").GetBoolean());
+            Assert.True(seen.GetProperty("enabled").GetBoolean());
+            Assert.Equal("movie", seen.GetProperty("kind").GetString());
+            using (var denied = await viewer.PostAsync($"/Jellyboost/Prune/KeepForever/{movieId}", null))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+
+            using (var denied = await viewer.DeleteAsync($"/Jellyboost/Prune/KeepForever/{movieId}"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+
+            using (var denied = await viewer.GetAsync("/Jellyboost/Prune/KeepForever"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+
+            using (var anonymous = _f.CreateClient())
+            using (var unauthorized = await anonymous.GetAsync($"/Jellyboost/Prune/KeepForever/{movieId}"))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+            }
+
+            using (var unknown = await admin.GetAsync($"/Jellyboost/Prune/KeepForever/{Guid.NewGuid()}"))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+            }
+
+            // the admin keeps the movie and the series
+            using (var ok = await admin.PostAsync($"/Jellyboost/Prune/KeepForever/{movieId}", null))
+            {
+                Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+                var json = JsonDocument.Parse(await ok.Content.ReadAsStringAsync()).RootElement;
+                Assert.True(json.GetProperty("kept").GetBoolean());
+                Assert.Equal(Admin.Username, json.GetProperty("keptByName").GetString());
+            }
+
+            using (var ok = await admin.PostAsync($"/Jellyboost/Prune/KeepForever/{shows[0].SeriesId}", null))
+            {
+                Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            }
+
+            // everybody sees it; an episode answers for its season, kept through the series
+            Assert.True((await GetJsonAsync(viewer, $"/Jellyboost/Prune/KeepForever/{movieId}")).GetProperty("kept").GetBoolean());
+            var episode = await GetJsonAsync(viewer, $"/Jellyboost/Prune/KeepForever/{shows[0].Episodes[0].Id}");
+            Assert.Equal("season", episode.GetProperty("kind").GetString());
+            Assert.Equal(shows[0].Seasons[0], episode.GetProperty("itemId").GetString().ToGuid());
+            Assert.True(episode.GetProperty("kept").GetBoolean());
+            Assert.True(episode.GetProperty("inherited").GetBoolean());
+            using (var conflict = await admin.DeleteAsync($"/Jellyboost/Prune/KeepForever/{shows[0].Seasons[0]}"))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+            }
+
+            // a requester may change it too
+            discover.RequestUsers = [];
+            using (var ok = await viewer.DeleteAsync($"/Jellyboost/Prune/KeepForever/{shows[0].SeriesId}"))
+            {
+                Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            }
+
+            Assert.False((await GetJsonAsync(admin, $"/Jellyboost/Prune/KeepForever/{shows[0].Seasons[0]}")).GetProperty("kept").GetBoolean());
+
+            // the administrators' list: kept now, and released with who and when
+            var list = JsonDocument.Parse(await admin.GetStringAsync("/Jellyboost/Prune/KeepForever")).RootElement;
+            Assert.Equal(2, list.GetArrayLength());
+            var live = list.EnumerateArray().Single(e => e.GetProperty("active").GetBoolean());
+            Assert.Equal(movieId, live.GetProperty("itemId").GetString().ToGuid());
+            Assert.Equal(Admin.Username, live.GetProperty("keptByName").GetString());
+            var gone = list.EnumerateArray().Single(e => !e.GetProperty("active").GetBoolean());
+            Assert.Equal("keep-viewer", gone.GetProperty("removedByName").GetString());
+            Assert.True(gone.TryGetProperty("removedAt", out _));
+        }
+        finally
+        {
+            discover.RequestUsers = before;
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private async Task<HttpClient> CamelClientAsync()
@@ -857,6 +1104,7 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         await using (db)
         {
             await db.PruneNotices.ExecuteDeleteAsync();
+            await db.PruneKeepForever.ExecuteDeleteAsync();
         }
     }
 

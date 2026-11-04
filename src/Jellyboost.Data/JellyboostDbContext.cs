@@ -64,6 +64,9 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets the "Leaving Jellyboost soon" notices of the automatic pruning, and the audit log of what became of them.</summary>
     public DbSet<PruneNotice> PruneNotices => Set<PruneNotice>();
 
+    /// <summary>Gets the titles the automatic pruning must never delete ("Keep forever").</summary>
+    public DbSet<PruneKeepForever> PruneKeepForever => Set<PruneKeepForever>();
+
     /// <summary>Gets the searches for a better version that wait for their files to be ready.</summary>
     public DbSet<ReleasesPendingSearch> ReleasesPendingSearches => Set<ReleasesPendingSearch>();
 
