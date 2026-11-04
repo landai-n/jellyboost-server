@@ -383,10 +383,7 @@ public class FeedService
     private async Task<JellyboostDiscoverRowPage> Top10PageAsync(JellyboostDiscoverRowConfig row, string locale, CancellationToken ct)
     {
         var snap = _store.LoadTop10();
-        var entries = snap.Entries
-            .Where(e => e.TmdbId is not null && (row.MediaType == "all" || e.MediaType == row.MediaType))
-            .OrderBy(e => e.Rank).ThenBy(e => e.MediaType)
-            .ToList();
+        var entries = Top10Entries(snap, row.MediaType);
         var items = await HydrateAsync(entries.Select(e => (e.MediaType, e.TmdbId!.Value)).ToList(), locale, ct).ConfigureAwait(false);
         for (var i = 0; i < items.Count; i++)
         {
@@ -397,6 +394,28 @@ public class FeedService
         }
 
         return new JellyboostDiscoverRowPage { Items = items.OfType<JellyboostDiscoverItem>().ToList(), Week = snap.Week };
+    }
+
+    /// <summary>
+    /// The matched entries of a Top 10 row, best rank first. Netflix ranks each season of a show on its own
+    /// (Lupin parts 1 to 4 at once), all one TMDB show: it is shown once, at its best place, and the ranks are
+    /// renumbered so the row reads 1, 2, 3...
+    /// </summary>
+    internal static List<Top10Entry> Top10Entries(Top10Snapshot snap, string mediaType)
+    {
+        var entries = snap.Entries
+            .Where(e => e.TmdbId is not null && (mediaType == "all" || e.MediaType == mediaType))
+            .OrderBy(e => e.Rank).ThenBy(e => e.MediaType)
+            .DistinctBy(e => (e.MediaType, e.TmdbId))
+            .ToList();
+        if (mediaType != "all")
+        {
+            return entries.Select((e, i) => new Top10Entry { MediaType = e.MediaType, Rank = i + 1, ShowTitle = e.ShowTitle, SeasonTitle = e.SeasonTitle, TmdbId = e.TmdbId }).ToList();
+        }
+
+        // movies and series each have their own ranking: renumber each
+        var next = new Dictionary<string, int>(StringComparer.Ordinal);
+        return entries.Select(e => new Top10Entry { MediaType = e.MediaType, Rank = next[e.MediaType] = next.GetValueOrDefault(e.MediaType) + 1, ShowTitle = e.ShowTitle, SeasonTitle = e.SeasonTitle, TmdbId = e.TmdbId }).ToList();
     }
 
     private async Task<JellyboostDiscoverRowPage> RecentPageAsync(JellyboostDiscoverRowConfig row, int page, string locale, JellyboostDiscoverConfiguration cfg, CancellationToken ct)
