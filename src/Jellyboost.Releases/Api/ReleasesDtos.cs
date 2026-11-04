@@ -145,10 +145,30 @@ public class JellyboostReleasesCancelResult
     public int Cancelled { get; set; }
 }
 
+/// <summary>Result of "Out of sync".</summary>
+public class JellyboostReleasesRevertResult
+{
+    /// <summary>Gets or sets what was put back: subs (the added subtitle file was deleted) or dub (the file from before the merge is being put back).</summary>
+    public IReadOnlyList<JellyboostReleasesReverted> Reverted { get; set; } = [];
+}
+
+/// <summary>One thing "Out of sync" put back.</summary>
+public class JellyboostReleasesReverted
+{
+    /// <summary>Gets or sets subs or dub.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the language (english, french).</summary>
+    public string? Language { get; set; }
+
+    /// <summary>Gets or sets reverted, reverting, no-backup or dry-run.</summary>
+    public string Status { get; set; } = string.Empty;
+}
+
 /// <summary>Why a request failed.</summary>
 public class JellyboostReleasesError
 {
-    /// <summary>Gets or sets a stable code: not-configured, unreachable, unauthorized, not-found, bad-request, already-best, no-files.</summary>
+    /// <summary>Gets or sets a stable code: not-configured, unreachable, unauthorized, not-found, bad-request, already-best, no-files, nothing-to-undo.</summary>
     public string Reason { get; set; } = string.Empty;
 
     /// <summary>Gets or sets a message for the user.</summary>

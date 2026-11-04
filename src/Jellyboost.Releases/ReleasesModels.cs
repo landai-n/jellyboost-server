@@ -107,6 +107,26 @@ public sealed class ReleasesItem
     public ReleasesWalk? Walk { get; set; }
 }
 
+/// <summary>One thing "Out of sync" put back (<c>POST /revert</c>).</summary>
+public sealed class ReleasesRevert
+{
+    /// <summary>Gets or sets the id of what was added (arr-releases alignment id).</summary>
+    [JsonPropertyName("id")]
+    public int Id { get; set; }
+
+    /// <summary>Gets or sets subs (an added subtitle file) or dub (a merged dub track).</summary>
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the language that was added (english, french).</summary>
+    [JsonPropertyName("lang")]
+    public string? Lang { get; set; }
+
+    /// <summary>Gets or sets reverted (done), reverting (the previous file is being put back), no-backup or dry-run.</summary>
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+}
+
 /// <summary>A walk that was queued by POST /walks.</summary>
 public sealed class ReleasesWalkTicket
 {

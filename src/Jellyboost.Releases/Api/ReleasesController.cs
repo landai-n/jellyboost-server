@@ -138,6 +138,55 @@ public class ReleasesController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// "Out of sync" from the player: puts back what Jellyboost added to the file being played (an added subtitle file, or a dub
+    /// track merged in) and blocks that subtitle or release for the title. Open to every signed-in user, as anyone watching can
+    /// tell; nothing is lost, since the previous file is kept for 30 days.
+    /// </summary>
+    /// <param name="itemId">The movie or episode.</param>
+    /// <param name="kind">subs or dub; both when left out.</param>
+    /// <response code="200">Put back.</response>
+    /// <response code="400">Unknown kind.</response>
+    /// <response code="404">Item not found, or nothing was added to its file (reason <c>nothing-to-undo</c>).</response>
+    /// <response code="503">arr-releases is not configured or cannot be used.</response>
+    /// <returns>What was put back.</returns>
+    [HttpPost("{itemId}/OutOfSync")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<JellyboostReleasesRevertResult>> OutOfSync([FromRoute, Required] Guid itemId, [FromQuery] string? kind = null)
+    {
+        if (kind is not null and not "subs" and not "dub")
+        {
+            return BadRequest(new JellyboostReleasesError { Reason = "bad-request", Message = "kind must be subs or dub." });
+        }
+
+        try
+        {
+            var user = User.FindFirst("Jellyfin-UserId")?.Value;
+            var done = await _service.RevertAsync(itemId, kind, user, HttpContext.RequestAborted).ConfigureAwait(false);
+            if (done is null)
+            {
+                return NotFound();
+            }
+
+            if (done.Count == 0)
+            {
+                return NotFound(new JellyboostReleasesError { Reason = "nothing-to-undo", Message = "Nothing was added to this file." });
+            }
+
+            return new JellyboostReleasesRevertResult
+            {
+                Reverted = done.Select(d => new JellyboostReleasesReverted { Kind = d.Kind, Language = d.Lang, Status = d.Status }).ToArray(),
+            };
+        }
+        catch (ReleasesException e)
+        {
+            return Failure(e);
+        }
+    }
+
     private bool Allowed()
     {
         if (User.IsInRole(AdministratorRole))

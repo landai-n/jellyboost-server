@@ -169,6 +169,27 @@ public sealed class ReleasesService
         return cancelled;
     }
 
+    /// <summary>"Out of sync": puts back what the subtitle / dub steps added to the files of an item (see <see cref="IReleasesClient.RevertAsync"/>).</summary>
+    /// <param name="itemId">The library item (a movie or an episode, as played).</param>
+    /// <param name="kind">subs or dub; null for both.</param>
+    /// <param name="user">Who reported it.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>What was put back (empty: nothing was added); null when the item does not exist.</returns>
+    /// <exception cref="ReleasesException">arr-releases is not configured or cannot be used.</exception>
+    public async Task<IReadOnlyList<ReleasesRevert>?> RevertAsync(Guid itemId, string? kind, string? user, CancellationToken ct)
+    {
+        EnsureConfigured();
+        var files = _files.Resolve(itemId);
+        if (files is null)
+        {
+            return null;
+        }
+
+        // an archived file is not in the library: nothing on it was added by the steps
+        var paths = files.Where(f => !f.Archived).Select(f => f.StsPath).Distinct(StringComparer.Ordinal).Take(MaxFiles).ToArray();
+        return paths.Length == 0 ? [] : await _client.RevertAsync(paths, kind, user, ct).ConfigureAwait(false);
+    }
+
     private void EnsureConfigured()
     {
         if (_connection.Get() is null)

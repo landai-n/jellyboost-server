@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Jellyboost.Releases.Tests;
 
-/// <summary>Mirrors nas/arr-releases/test/test_tiers.py (measure, effective, lang_key, stream parsing).</summary>
+/// <summary>Mirrors nas/arr-releases/test/test_tiers.py (measure, covers, effective, lang_key, stream parsing).</summary>
 public sealed class ReleaseTiersTests
 {
     private static int T(string[] audio, string[] subs, string orig = "English") => ReleaseTiers.Measure(new TierStreams(audio, subs), orig).Value;
@@ -75,6 +75,48 @@ public sealed class ReleaseTiersTests
         Assert.Equal(new MeasuredTier(3, "french", true, true, false, true), french);
         Assert.False(standard.IsFloor);
         Assert.True(ReleaseTiers.Measure(new TierStreams(["french"], []), "English").IsFloor);
+    }
+
+    private static string[] Cov(string[] audio, string[] subs, string? orig = "English") => [.. ReleaseTiers.Covers(new TierStreams(audio, subs), orig)];
+
+    [Fact]
+    public void Covers_AudioOrSubsServeALanguage()
+    {
+        Assert.Equal(["french", "english"], Cov(["english", "french"], ["english", "french"])); // T1
+        Assert.Equal(["french", "english"], Cov(["english"], ["english", "french"])); // T3: French by subs
+        Assert.Equal(["english"], Cov(["english"], ["english"])); // T4: nothing for French
+        Assert.Equal(["french", "english"], Cov(["english", "french"], [])); // T5 with French audio
+        Assert.Equal(["french"], Cov(["korean"], ["french"], "Korean"));
+        Assert.Empty(Cov(["korean"], ["german"], "Korean"));
+    }
+
+    [Fact]
+    public void Covers_LoneUndefinedAudioIsTheOriginal()
+    {
+        Assert.Equal(["english"], Cov(["und"], []));
+        Assert.Equal(["french"], Cov(["und"], [], "French"));
+        Assert.Empty(Cov(["und"], [], "Korean"));
+        Assert.Empty(Cov(["und", "korean"], [])); // not a lone track
+        Assert.Empty(Cov(["und"], [], null));
+    }
+
+    [Fact]
+    public void Lost_T5WithFrenchToT4LosesFrench()
+    {
+        var t5 = new TierStreams(["english", "french"], []);
+        var t4 = new TierStreams(["english"], ["english"]);
+        Assert.Equal(ReleaseTiers.Last, ReleaseTiers.Measure(t5, "English").Value);
+        Assert.Equal(4, ReleaseTiers.Measure(t4, "English").Value);
+        Assert.Equal(["french"], ReleaseTiers.Lost(t5, t4, "English"));
+        Assert.Empty(ReleaseTiers.Lost(t4, t5, "English"));
+    }
+
+    [Fact]
+    public void Lost_OtherUpgradesLoseNothing()
+    {
+        Assert.Empty(ReleaseTiers.Lost(new TierStreams(["english"], ["english", "french"]), new TierStreams(["english", "french"], ["english"]), "English"));
+        Assert.Empty(ReleaseTiers.Lost(new TierStreams(["french"], []), new TierStreams(["french"], ["english"]), "French"));
+        Assert.Equal(["english"], ReleaseTiers.Lost(new TierStreams(["und"], ["english"]), new TierStreams(["french"], []), "English"));
     }
 
     [Theory]

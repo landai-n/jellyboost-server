@@ -28,6 +28,17 @@ public interface IReleasesClient
     /// <returns>False when no active walk has this id.</returns>
     Task<bool> CancelWalkAsync(int walkId, CancellationToken ct);
 
+    /// <summary>
+    /// "Out of sync": puts back what the subtitle / dub steps added to the files at Jellyfin paths (POST /revert): deletes the added
+    /// subtitle file, or puts the file from before the merge back. arr-releases also blocks that subtitle or release for the title.
+    /// </summary>
+    /// <param name="paths">Library (STS) paths.</param>
+    /// <param name="kind">subs or dub; null for both.</param>
+    /// <param name="user">Who reported it (kept with the case, to tune the checks).</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>What was put back; empty when nothing was added to these files.</returns>
+    Task<IReadOnlyList<ReleasesRevert>> RevertAsync(IReadOnlyList<string> paths, string? kind, string? user, CancellationToken ct);
+
     /// <summary>Asks arr-releases to read Radarr and Sonarr again (POST /rescan), so it learns files the arrs imported since. Best effort: failures are ignored.</summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>True when arr-releases queued the rescan.</returns>
@@ -82,6 +93,31 @@ public sealed class ReleasesClient : IReleasesClient
         catch (ReleasesException e) when (e.Failure == ReleasesFailure.NotFound)
         {
             return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ReleasesRevert>> RevertAsync(IReadOnlyList<string> paths, string? kind, string? user, CancellationToken ct)
+    {
+        var body = PathsBody(paths);
+        body["reason"] = "out of sync";
+        if (kind is not null)
+        {
+            body["kind"] = kind;
+        }
+
+        if (user is not null)
+        {
+            body["user"] = user;
+        }
+
+        try
+        {
+            return Read<ReleasesRevert>(await SendAsync(HttpMethod.Post, "revert", body, ct).ConfigureAwait(false), "reverted");
+        }
+        catch (ReleasesException e) when (e.Failure == ReleasesFailure.NotFound)
+        {
+            return [];
         }
     }
 
