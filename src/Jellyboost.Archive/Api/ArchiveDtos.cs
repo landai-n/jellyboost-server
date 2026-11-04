@@ -198,3 +198,93 @@ public class JellyboostArchiveItemTier
     /// <summary>Gets or sets the files.</summary>
     public IReadOnlyList<JellyboostArchiveFileTier> Files { get; set; } = [];
 }
+
+/// <summary>A movie or a season the automatic archiving policy looked at.</summary>
+public class JellyboostArchivePolicyItem
+{
+    /// <summary>Gets or sets movie or season.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the movie or season id.</summary>
+    public Guid ItemId { get; set; }
+
+    /// <summary>Gets or sets the series of a season.</summary>
+    public Guid? SeriesId { get; set; }
+
+    /// <summary>Gets or sets the title (a season: series name and season number).</summary>
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the number of media files that would move (0 for an excluded item).</summary>
+    public int Files { get; set; }
+
+    /// <summary>Gets or sets the size in bytes of the files that would move (0 for an excluded item).</summary>
+    public long Bytes { get; set; }
+
+    /// <summary>Gets or sets when it was added (a season: its newest episode).</summary>
+    public DateTime AddedAt { get; set; }
+
+    /// <summary>Gets or sets the latest play by anyone.</summary>
+    public DateTime? LastPlayedAt { get; set; }
+
+    /// <summary>Gets or sets the latest read from the archive or restore.</summary>
+    public DateTime? LastAccessAt { get; set; }
+
+    /// <summary>
+    /// Gets or sets the reason. A candidate: never-played or idle. An excluded item: moving, job-active, favorite, favorite-season,
+    /// favorite-series, in-progress, next-up, request, too-new, recently-played, recently-accessed, free-space-ok or free-space-unknown.
+    /// </summary>
+    public string Reason { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets more on the reason: days since the last activity, the requesting user.</summary>
+    public string? Detail { get; set; }
+}
+
+/// <summary>The dry run of the automatic archiving policy.</summary>
+public class JellyboostArchivePolicyPreview
+{
+    /// <summary>Gets or sets a value indicating whether the policy is on (a preview is available either way).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Gets or sets the added-at limit in days.</summary>
+    public int MinAgeDays { get; set; }
+
+    /// <summary>Gets or sets the idle limit in days.</summary>
+    public int UnplayedDays { get; set; }
+
+    /// <summary>Gets or sets all or untilFree.</summary>
+    public string Mode { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the free space aimed for in untilFree mode.</summary>
+    public int TargetFreePercent { get; set; }
+
+    /// <summary>Gets or sets what a run would archive now.</summary>
+    public IReadOnlyList<JellyboostArchivePolicyItem> Candidates { get; set; } = [];
+
+    /// <summary>Gets or sets the total size in bytes of the candidates.</summary>
+    public long TotalBytes { get; set; }
+
+    /// <summary>Gets or sets what was left alone and why (when asked for; at most 1000 items).</summary>
+    public IReadOnlyList<JellyboostArchivePolicyItem> Excluded { get; set; } = [];
+
+    /// <summary>Gets or sets how many items were left alone.</summary>
+    public int ExcludedCount { get; set; }
+
+    /// <summary>Gets or sets how many items are already entirely on the archive.</summary>
+    public int AlreadyArchived { get; set; }
+}
+
+/// <summary>What a policy run queued.</summary>
+public class JellyboostArchivePolicyRunResult
+{
+    /// <summary>Gets or sets the number of movies and seasons archived.</summary>
+    public int Items { get; set; }
+
+    /// <summary>Gets or sets the number of jobs queued.</summary>
+    public int JobsQueued { get; set; }
+
+    /// <summary>Gets or sets the total size in bytes of the items.</summary>
+    public long TotalBytes { get; set; }
+
+    /// <summary>Gets or sets the items.</summary>
+    public IReadOnlyList<JellyboostArchivePolicyItem> Candidates { get; set; } = [];
+}

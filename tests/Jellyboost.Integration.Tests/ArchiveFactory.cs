@@ -236,6 +236,9 @@ public sealed class TestDiskInfo : IArchiveDiskInfo
         => FreeBytes is { } f && Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? f : _real.GetFreeBytes(path);
 
     public long GetTotalBytes(string path) => _real.GetTotalBytes(path);
+
+    public string GetVolumeId(string path)
+        => Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? Prefix : _real.GetVolumeId(path);
 }
 
 /// <summary>A scriptable stand-in for the Sonarr/Radarr client: records calls, can be switched "down".</summary>
