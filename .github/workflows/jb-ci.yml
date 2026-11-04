@@ -8,6 +8,11 @@ on:
       - "canary/**"
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Run every check, whatever changed since the last release"
+        type: boolean
+        default: false
 
 concurrency:
   group: jb-ci-${{ github.workflow }}-${{ github.ref }}
@@ -23,9 +28,54 @@ env:
   OPENAPI_OUTPUT: tests/Jellyfin.Server.Integration.Tests/bin/Release/net9.0/openapi.json
 
 jobs:
+  # A release only runs what its changes need, compared with the previous release tag:
+  #   upstream code changed        -> every test, both compatibility checks, full e2e
+  #   only Jellyboost projects     -> Jellyboost tests, full e2e (our code cannot change upstream's API or plugin ABI)
+  #   only the image recipe        -> full e2e
+  #   only web.ref, docs, scripts  -> smoke e2e (the web client is unit-tested in its own repo)
+  # Sync PRs, canary pushes, a first release and `full: true` run everything.
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      compat: ${{ steps.plan.outputs.compat }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan the checks
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ inputs.full }}
+        run: |
+          plan() { printf 'tests=%s\ncompat=%s\ne2e=%s\n' "$1" "$2" "$3" | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"; }
+          prev=$(git describe --tags --abbrev=0 --match 'v*-jb.*' HEAD^ 2>/dev/null || true)
+          if [ "$EVENT" != workflow_dispatch ] || [ "$FULL" = true ] || [ -z "$prev" ]; then
+            echo "Full run ($EVENT, full=$FULL, previous release: ${prev:-none})" >> "$GITHUB_STEP_SUMMARY"
+            plan full true full
+            exit 0
+          fi
+          changed=$(git diff --name-only "$prev" HEAD)
+          { echo "Changes since $prev:"; echo '```'; echo "$changed"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          ours='^(src/Jellyboost\.|tests/Jellyboost\.)'
+          light='^(jellyboost/(web\.ref|scripts/|.*\.md$)|e2e/|\.github/|.*\.md$)'
+          recipe='^(jellyboost/Dockerfile|\.dockerignore)$'
+          if grep -v -E "$ours|$light|$recipe" <<<"$changed" | grep -q .; then plan full true full
+          elif grep -q -E "$ours" <<<"$changed"; then plan jellyboost false full
+          elif grep -q -E "$recipe" <<<"$changed"; then plan none false full
+          else plan none false smoke
+          fi
+
   test:
     name: Build and test
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')
+    needs: changes
+    if: ${{ needs.changes.outputs.tests != 'none' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -39,9 +89,11 @@ jobs:
           dotnet-version: ${{ env.SDK_VERSION }}
 
       - name: Build
+        if: ${{ needs.changes.outputs.tests == 'full' }}
         run: dotnet build Jellyfin.sln --configuration Release --verbosity minimal
 
       - name: Unit and integration tests
+        if: ${{ needs.changes.outputs.tests == 'full' }}
         run: >
           dotnet test Jellyfin.sln
           --configuration Release
@@ -50,9 +102,18 @@ jobs:
           --settings tests/coverletArgs.runsettings
           --verbosity minimal
 
+      # only Jellyboost projects changed: their own tests (they build what they reference)
+      - name: Jellyboost tests
+        if: ${{ needs.changes.outputs.tests == 'jellyboost' }}
+        run: |
+          for project in tests/Jellyboost.*/*.csproj; do
+            dotnet test "$project" --configuration Release --verbosity minimal
+          done
+
   api-compat:
     name: API compatibility with upstream
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')
+    needs: changes
+    if: ${{ needs.changes.outputs.compat == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout HEAD
@@ -109,7 +170,8 @@ jobs:
 
   abi-compat:
     name: Plugin ABI compatibility with upstream
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')
+    needs: changes
+    if: ${{ needs.changes.outputs.compat == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout HEAD
@@ -154,6 +216,7 @@ jobs:
 
   image:
     name: Container image
+    needs: changes
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.')) }}
     # builds and runs e2e alongside the test jobs; the publish job pushes only once all of them passed
     runs-on: ubuntu-24.04
@@ -229,7 +292,7 @@ jobs:
       - name: Run e2e against the built image
         env:
           JB_FORK: "1"
-        run: ./e2e/run.sh --image jellyboost-server:ci
+        run: ./e2e/run.sh --image jellyboost-server:ci ${{ needs.changes.outputs.e2e == 'smoke' && '--only smoke' || '' }}
 
       - name: Upload e2e report and screenshots
         if: ${{ always() }}
@@ -244,7 +307,8 @@ jobs:
 
   publish:
     name: Publish image
-    if: ${{ github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.'))) }}
+    # skipped checks (nothing they cover changed) do not block it; a failed or cancelled one does
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.image.result == 'success' && github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.'))) }}
     needs:
       - test
       - api-compat

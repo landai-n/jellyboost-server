@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Jellyboost e2e entry point: run.sh [--image IMAGE] [--keep]
+# Jellyboost e2e entry point: run.sh [--image IMAGE] [--keep] [--only SPEC...] (e.g. --only smoke discover)
 set -euo pipefail
 cd "$(dirname "$0")"
 E2E="$PWD"
 KEEP=0
+ONLY=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) export JB_IMAGE="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --only) shift; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do ONLY+=("specs/$1.spec.ts"); shift; done ;;
     -h|--help) sed -n '2p' "$0"; exit 0 ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
@@ -53,6 +55,6 @@ echo "== playwright"
 cd "$E2E/tests"
 if [ ! -d node_modules ]; then npm ci 2>/dev/null || npm install; fi
 npx playwright install ${CI:+--with-deps} chromium
-npx playwright test
+npx playwright test ${ONLY[@]+"${ONLY[@]}"}
 echo "== plugin compat"; node "$E2E/scripts/plugin-compat.mjs"
 echo "ALL E2E PASSED"

@@ -14,3 +14,11 @@ ci/
 **/obj
 e2e/node_modules
 e2e/tests/node_modules
+# JELLYBOOST: nothing below is used by the image build; keeping it out of the context means a change to it
+# (the pinned web version, tests, e2e, docs, CI) reuses the cached server build instead of recompiling everything
+jellyboost/web.ref
+jellyboost/scripts
+jellyboost/*.md
+tests
+e2e
+.github
