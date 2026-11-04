@@ -354,7 +354,7 @@ public sealed class ArchiveMover
 
         var bytes = info.Length;
         var stamp = (info.Length, info.LastWriteTimeUtc);
-        ArchiveLayout.EnsureUniqueLeaf(request.LibraryRoot, _libraryManager.GetVirtualFolders().SelectMany(f => f.Locations ?? []).Where(l => !_options.ArchiverrStubRoots.Contains(l.TrimEnd('/', Path.DirectorySeparatorChar), StringComparer.Ordinal)));
+        ArchiveLayout.EnsureUniqueLeaf(request.LibraryRoot, _libraryManager.GetVirtualFolders().SelectMany(f => f.Locations ?? []));
         var ltsPath = ArchiveLayout.LtsPathFor(_inventory.LtsPrefix, request.LibraryRoot, stsPath);
         var ltsDir = Path.GetDirectoryName(ltsPath)!;
         var stsDir = Path.GetDirectoryName(stsPath)!;

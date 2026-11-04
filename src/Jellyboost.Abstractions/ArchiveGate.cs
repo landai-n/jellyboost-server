@@ -14,7 +14,7 @@ public static class ArchiveGate
 
     /// <summary>
     /// Allows <see cref="ThrowIfArchived"/> to pass for the current async flow only (an <c>AsyncLocal</c>, so no other request or
-    /// background task gets the exemption), for a deliberate one-off read of LTS such as the probe of the Archiverr migration.
+    /// background task gets the exemption), for a deliberate one-off read of LTS such as a one-off probe.
     /// </summary>
     /// <param name="reason">Who asks and why (kept for diagnostics).</param>
     /// <returns>A scope; dispose to close the allowance.</returns>

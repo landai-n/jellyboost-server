@@ -6,6 +6,9 @@ public class JellyboostArchiveVolume
     /// <summary>Gets or sets the path the numbers were read for.</summary>
     public string Path { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets every path on this volume (library folders sharing one disk are one volume); <see cref="Path"/> is the first.</summary>
+    public string[] Paths { get; set; } = [];
+
     /// <summary>Gets or sets the size of the volume in bytes.</summary>
     public long TotalBytes { get; set; }
 
@@ -194,32 +197,4 @@ public class JellyboostArchiveItemTier
 
     /// <summary>Gets or sets the files.</summary>
     public IReadOnlyList<JellyboostArchiveFileTier> Files { get; set; } = [];
-}
-
-/// <summary>State of the Archiverr migration: the run in progress, if any, and the report of the last finished one.</summary>
-public class JellyboostArchiverrMigrationStatus
-{
-    /// <summary>Gets or sets a value indicating whether a run is in progress.</summary>
-    public bool Running { get; set; }
-
-    /// <summary>Gets or sets a value indicating whether the run in progress (or the last started) is a dry run.</summary>
-    public bool DryRun { get; set; }
-
-    /// <summary>Gets or sets when the run in progress started.</summary>
-    public DateTime? StartedAt { get; set; }
-
-    /// <summary>Gets or sets the step of the run in progress: reading, listing, migrating, probing or cleaning.</summary>
-    public string? Phase { get; set; }
-
-    /// <summary>Gets or sets how many units of the step are done, when it counts them.</summary>
-    public int? Done { get; set; }
-
-    /// <summary>Gets or sets how many units the step has, when it counts them.</summary>
-    public int? Total { get; set; }
-
-    /// <summary>Gets or sets the report of the most recent finished run (kept until the server restarts).</summary>
-    public Migration.ArchiverrMigrationReport? LastReport { get; set; }
-
-    /// <summary>Gets or sets the message of the exception that ended the last background run, if it threw.</summary>
-    public string? LastError { get; set; }
 }

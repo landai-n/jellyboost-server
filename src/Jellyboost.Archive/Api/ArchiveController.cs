@@ -66,11 +66,15 @@ public class ArchiveController : ControllerBase
             return status;
         }
 
-        status.Lts = new JellyboostArchiveVolume { Path = _inventory.LtsPrefix, TotalBytes = _disk.GetTotalBytes(_inventory.LtsPrefix), FreeBytes = _disk.GetFreeBytes(_inventory.LtsPrefix) };
+        status.Lts = new JellyboostArchiveVolume { Path = _inventory.LtsPrefix, Paths = [_inventory.LtsPrefix], TotalBytes = _disk.GetTotalBytes(_inventory.LtsPrefix), FreeBytes = _disk.GetFreeBytes(_inventory.LtsPrefix) };
+
+        // library folders on one disk are one volume: shown once, with all its folders
         status.Sts = _libraryManager.GetVirtualFolders()
             .SelectMany(f => f.Locations ?? [])
             .Distinct()
-            .Select(l => new JellyboostArchiveVolume { Path = l, TotalBytes = _disk.GetTotalBytes(l), FreeBytes = _disk.GetFreeBytes(l) })
+            .Order(StringComparer.Ordinal)
+            .GroupBy(_disk.GetVolumeId, StringComparer.Ordinal)
+            .Select(g => new JellyboostArchiveVolume { Path = g.First(), Paths = g.ToArray(), TotalBytes = _disk.GetTotalBytes(g.First()), FreeBytes = _disk.GetFreeBytes(g.First()) })
             .ToArray();
         foreach (var state in StorageTier.AllStates)
         {

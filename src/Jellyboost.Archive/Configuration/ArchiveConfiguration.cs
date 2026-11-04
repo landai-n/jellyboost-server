@@ -35,16 +35,4 @@ public class JellyboostArchiveConfiguration
 
     /// <summary>Gets or sets how many MB a prewarm reads from an archived file to spin its disk up.</summary>
     public int PrewarmMB { get; set; } = 4;
-
-    /// <summary>
-    /// Gets or sets the path of Archiverr's <c>archiverr.db</c> as this server sees it. Set together with the LTS root, it makes the
-    /// one-time migration from Archiverr run at startup (see <c>POST /Jellyboost/Archive/Migration/Archiverr</c> for a dry run).
-    /// </summary>
-    public string ArchiverrDatabasePath { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Gets or sets the stub roots of Archiverr (for instance <c>/media/archived/movies</c>); the last segment is the category.
-    /// Empty: library paths in a folder called <c>archived</c> are taken.
-    /// </summary>
-    public List<string> ArchiverrStubRoots { get; set; } = new();
 }

@@ -2,8 +2,7 @@ namespace Jellyboost.Archive;
 
 /// <summary>
 /// Where a library file lives on LTS: <c>LtsRoot + the path relative to the PARENT of the library root</c>, so
-/// <c>/media/series/Show/Season 1/x.mkv</c> is <c>/archives/series/Show/Season 1/x.mkv</c> (Archiverr's layout). Shared by the mover and the
-/// Archiverr migration so old and new archives are one tree.
+/// <c>/media/series/Show/Season 1/x.mkv</c> is <c>/archives/series/Show/Season 1/x.mkv</c> (Archiverr's layout, which titles migrated from it still use).
 /// </summary>
 public static class ArchiveLayout
 {

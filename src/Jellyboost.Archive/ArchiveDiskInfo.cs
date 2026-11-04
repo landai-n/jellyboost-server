@@ -12,6 +12,11 @@ public interface IArchiveDiskInfo
     /// <param name="path">A path on the volume.</param>
     /// <returns>Bytes, or 0 when unknown.</returns>
     long GetTotalBytes(string path);
+
+    /// <summary>Gets what identifies the volume of a path, so paths on one disk are shown once.</summary>
+    /// <param name="path">A path on the volume.</param>
+    /// <returns>The volume's mount point; by default the path itself (every path its own volume).</returns>
+    string GetVolumeId(string path) => path;
 }
 
 /// <summary>Reads the numbers from the operating system.</summary>
@@ -40,6 +45,24 @@ public sealed class SystemArchiveDiskInfo : IArchiveDiskInfo
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
         {
             return 0;
+        }
+    }
+
+    /// <inheritdoc />
+    public string GetVolumeId(string path)
+    {
+        // on Linux DriveInfo(path) keeps the path as its name: the volume is the deepest mount point holding it
+        try
+        {
+            var full = Path.GetFullPath(Existing(path)).TrimEnd('/') + "/";
+            return DriveInfo.GetDrives()
+                .Select(d => d.RootDirectory.FullName.TrimEnd('/') + "/")
+                .Where(root => full.StartsWith(root, StringComparison.Ordinal))
+                .MaxBy(root => root.Length) ?? path;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return path;
         }
     }
 

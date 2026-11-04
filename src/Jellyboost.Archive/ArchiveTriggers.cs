@@ -317,7 +317,7 @@ public sealed class ArchiveTriggers : IHostedService, IArchiveActivity
 
     private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
     {
-        // Import: the Archiverr migration copies a favorite onto an item that is archived on purpose; that must not restore it
+        // Import: a favorite copied onto an item that is archived on purpose; that must not restore it
         if (e.SaveReason is UserDataSaveReason.PlaybackStart or UserDataSaveReason.PlaybackProgress or UserDataSaveReason.PlaybackFinished
             or UserDataSaveReason.Import
             || e.UserData is not { IsFavorite: true } || e.Item is not { } item)

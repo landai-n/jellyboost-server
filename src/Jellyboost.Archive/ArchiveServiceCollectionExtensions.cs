@@ -1,5 +1,4 @@
 using Jellyboost.Archive.Configuration;
-using Jellyboost.Archive.Migration;
 using Jellyboost.Data;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
@@ -37,7 +36,6 @@ public static class ArchiveServiceCollectionExtensions
         services.TryAddSingleton<ArchiveService>();
         services.TryAddSingleton<ArchiveWorker>();
         services.TryAddSingleton<ArchiveTriggers>();
-        services.AddArchiverrMigration();
         services.AddHostedService<ArchiveStartup>();
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveWorker>());
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveTriggers>());

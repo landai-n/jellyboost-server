@@ -7,7 +7,7 @@ using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
-/// <summary>The LTS layout shared by the mover and the Archiverr migration: LtsRoot + the path below the library root's parent.</summary>
+/// <summary>The LTS layout used by the mover: LtsRoot + the path below the library root's parent.</summary>
 public class ArchiveLayoutUnitTests
 {
     [Fact]
