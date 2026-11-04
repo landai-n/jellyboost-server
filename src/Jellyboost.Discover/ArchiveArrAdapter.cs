@@ -28,7 +28,10 @@ public static class ArchiveArrAdapter
                     return kind == ArchiveArr.ArrServiceKind.Radarr
                         ? new ArchiveArr.ArrConnection(c.RadarrUrl, c.RadarrApiKey)
                         : new ArchiveArr.ArrConnection(c.SonarrUrl, c.SonarrApiKey);
-                });
+                },
+
+                // arr-releases is set up in Jellyboost.Releases, when that is registered: the snapshot then records the tier
+                sp.GetService<Func<ArchiveArr.ArrReleasesConnection?>>());
             },
             sp => () => sp.GetRequiredService<ArchiveOptions>().LtsRoot);
     }

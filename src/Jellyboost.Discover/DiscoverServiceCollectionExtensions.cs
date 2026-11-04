@@ -92,6 +92,7 @@ public static class DiscoverServiceCollectionExtensions
         services.AddSingleton<LibraryIndex>();
         services.AddSingleton<WatchHistory>();
         services.AddSingleton<FeedService>();
+        services.AddSingleton<Jellyboost.Abstractions.IDiscoverRequestRights, DiscoverRequestRights>();
         services.AddSingleton<NetflixTop10Service>();
         services.AddSingleton<CatalogSnapshotService>();
         services.AddSingleton<DiscoverLiveWebSocketListener>();

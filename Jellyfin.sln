@@ -111,6 +111,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Discover.Tests",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Archive.Arr.Tests", "tests\Jellyboost.Archive.Arr.Tests\Jellyboost.Archive.Arr.Tests.csproj", "{5B7E2C41-9A3D-4F68-8C1E-2D4A6B8F0A13}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Releases", "src\Jellyboost.Releases\Jellyboost.Releases.csproj", "{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Releases.Tests", "tests\Jellyboost.Releases.Tests\Jellyboost.Releases.Tests.csproj", "{2F6B9D13-7A8E-4C05-B3D1-90E4C7A5F628}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Integration.Tests", "tests\Jellyboost.Integration.Tests\Jellyboost.Integration.Tests.csproj", "{C51D614D-279D-4E35-AB5D-C220769A4778}"
 EndProject
 Global
@@ -308,6 +312,14 @@ Global
 		{C51D614D-279D-4E35-AB5D-C220769A4778}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C51D614D-279D-4E35-AB5D-C220769A4778}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C51D614D-279D-4E35-AB5D-C220769A4778}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2F6B9D13-7A8E-4C05-B3D1-90E4C7A5F628}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2F6B9D13-7A8E-4C05-B3D1-90E4C7A5F628}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2F6B9D13-7A8E-4C05-B3D1-90E4C7A5F628}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2F6B9D13-7A8E-4C05-B3D1-90E4C7A5F628}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -348,6 +360,8 @@ Global
 		{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
 		{5B7E2C41-9A3D-4F68-8C1E-2D4A6B8F0A13} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
 		{C51D614D-279D-4E35-AB5D-C220769A4778} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
+		{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		{2F6B9D13-7A8E-4C05-B3D1-90E4C7A5F628} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {3448830C-EBDC-426C-85CD-7BBB9651A7FE}

@@ -5,6 +5,7 @@ using Emby.Server.Implementations;
 using Emby.Server.Implementations.Session;
 using Jellyboost.Archive; // JELLYBOOST: Archive registration
 using Jellyboost.Discover; // JELLYBOOST: Discover registration
+using Jellyboost.Releases; // JELLYBOOST: arr-releases registration
 using Jellyfin.Api.WebSocketListeners;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Drawing;
@@ -114,6 +115,8 @@ namespace Jellyfin.Server
 
             serviceCollection.AddJellyboostArchive(); // JELLYBOOST: tiered storage inventory and mover (src/Jellyboost.Archive)
 
+            serviceCollection.AddJellyboostReleases(); // JELLYBOOST: arr-releases client and "better version" API (src/Jellyboost.Releases)
+
             base.RegisterServices(serviceCollection);
         }
 
@@ -134,6 +137,7 @@ namespace Jellyfin.Server
 
             yield return typeof(Jellyboost.Discover.DiscoverServiceCollectionExtensions).Assembly; // JELLYBOOST: Discover controller, scheduled tasks and settings
             yield return typeof(Jellyboost.Archive.ArchiveServiceCollectionExtensions).Assembly; // JELLYBOOST: archive settings (jellyboost-archive)
+            yield return typeof(Jellyboost.Releases.ReleasesServiceCollectionExtensions).Assembly; // JELLYBOOST: Releases controller and settings (jellyboost-releases)
         }
     }
 }
