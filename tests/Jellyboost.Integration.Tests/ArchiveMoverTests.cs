@@ -678,6 +678,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         Assert.True(status.GetProperty("Lts").GetProperty("TotalBytes").GetInt64() > 0);
         Assert.True(status.GetProperty("Sts").GetArrayLength() > 0);
         Assert.Equal(0, status.GetProperty("FileStates").GetProperty("ARCHIVING").GetInt32());
+        Assert.True(status.GetProperty("FileStates").GetProperty("STS").GetInt32() >= 1); // never archived, so not in the inventory, still counted
         Assert.True(status.GetProperty("JobStates").TryGetProperty("queued", out _));
 
         // the dashboard asks for camelCase, like the rest of the Jellyfin API allows

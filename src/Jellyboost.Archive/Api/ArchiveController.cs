@@ -2,7 +2,9 @@ using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Jellyboost.Data.Entities;
 using Jellyfin.Extensions.Json;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -85,6 +87,12 @@ public class ArchiveController : ControllerBase
         {
             status.FileStates[row.Tier]++;
         }
+
+        // the inventory only holds files archived at least once: every other video of the library is on STS too.
+        // Counted from the database, so neither disk is touched.
+        var videos = _libraryManager.GetCount(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Episode], IsVirtualItem = false, Recursive = true });
+        var elsewhere = status.FileStates.Where(kv => kv.Key != StorageTier.Sts).Sum(kv => kv.Value);
+        status.FileStates[StorageTier.Sts] = Math.Max(status.FileStates[StorageTier.Sts], videos - elsewhere);
 
         status.JobStates = await _store.CountByStateAsync().ConfigureAwait(false);
         foreach (var state in new[] { ArchiveJob.Queued, ArchiveJob.Running, ArchiveJob.Paused, ArchiveJob.Done, ArchiveJob.Cancelled, ArchiveJob.Failed })
