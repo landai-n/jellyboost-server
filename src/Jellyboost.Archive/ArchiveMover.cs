@@ -902,36 +902,7 @@ public sealed class ArchiveMover
         return ArrSnapshotJson.Serialize(snapshot);
     }
 
-    private ArrTarget? BuildTarget(Guid[] itemIds, string stsPath)
-    {
-        var item = itemIds.Select(id => _libraryManager.GetItemById(id)).FirstOrDefault(i => i is not null);
-        if (item is Episode episode)
-        {
-            var series = _libraryManager.GetItemById(episode.SeriesId);
-            int? tvdb = int.TryParse(series?.GetProviderId(MetadataProvider.Tvdb), out var t) ? t : null;
-            var refs = new List<ArrEpisodeRef>();
-            foreach (var id in itemIds)
-            {
-                if (_libraryManager.GetItemById(id) is Episode e && e.IndexNumber is { } first)
-                {
-                    for (var i = first; i <= (e.IndexNumberEnd ?? first); i++)
-                    {
-                        refs.Add(new ArrEpisodeRef(e.ParentIndexNumber ?? 0, i));
-                    }
-                }
-            }
-
-            return ArrTarget.EpisodeFiles([stsPath], tvdb, refs);
-        }
-
-        if (item is Video video)
-        {
-            int? tmdb = int.TryParse(video.GetProviderId(MetadataProvider.Tmdb), out var m) ? m : null;
-            return ArrTarget.Movie(stsPath, tmdb, video.GetProviderId(MetadataProvider.Imdb));
-        }
-
-        return null;
-    }
+    private ArrTarget? BuildTarget(Guid[] itemIds, string stsPath) => ArrTargetBuilder.Build(_libraryManager, itemIds, stsPath);
 
     private async Task<bool> UnmonitorSafeAsync(Guid fileId)
     {

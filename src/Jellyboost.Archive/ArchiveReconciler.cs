@@ -356,36 +356,7 @@ public sealed class ArchiveReconciler : IHostedService
             CancellationToken.None).ConfigureAwait(false);
     }
 
-    private bool RootAvailable(string path, Dictionary<string, bool> cache)
-    {
-        var root = _libraryManager.GetVirtualFolders()
-            .SelectMany(f => f.Locations ?? [])
-            .Select(l => Path.TrimEndingDirectorySeparator(l) + Path.DirectorySeparatorChar)
-            .Where(l => path.StartsWith(l, StringComparison.Ordinal))
-            .OrderByDescending(l => l.Length)
-            .FirstOrDefault();
-        if (root is null)
-        {
-            return false; // not (or no longer) in any library: the row cannot be judged
-        }
-
-        if (!cache.TryGetValue(root, out var available))
-        {
-            try
-            {
-                // an unmounted disk usually leaves an empty mount point behind: an empty root is not evidence of anything
-                available = Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                available = false;
-            }
-
-            cache[root] = available;
-        }
-
-        return available;
-    }
+    private bool RootAvailable(string path, Dictionary<string, bool> cache) => ArchiveLibraryRoots.IsAvailable(_libraryManager, path, cache);
 
     private bool SameTitle(StorageTier row, string key, string dir)
         => JsonItemIds(row).Select(id => _libraryManager.GetItemById(id)).OfType<Video>().Any(i => KeyOf(i, dir) == key);

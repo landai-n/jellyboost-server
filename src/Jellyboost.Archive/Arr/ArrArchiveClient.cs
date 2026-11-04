@@ -466,6 +466,44 @@ public sealed class ArrArchiveClient : IArrArchiveClient
         return new ArrOperationResult(ArrOutcome.Done, null, null, false, null, [], snapshot with { Unmonitored = true });
     }
 
+    /// <inheritdoc />
+    public async Task<ArrOperationResult> PruneAsync(ArrSnapshot snapshot, bool deleteFiles, CancellationToken ct = default)
+    {
+        if (!snapshot.Captured)
+        {
+            return NoSnapshot(snapshot);
+        }
+
+        try
+        {
+            if (snapshot.Movie is { } movie)
+            {
+                await SetMoviesMonitoredAsync(movie.MovieId, false, ct).ConfigureAwait(false);
+                if (deleteFiles && movie.File is { } file)
+                {
+                    await _api.DeleteAsync(ArrServiceKind.Radarr, $"moviefile/{file.FileId}", ct).ConfigureAwait(false);
+                }
+            }
+            else if (snapshot.Series is { } series)
+            {
+                await SetEpisodesMonitoredAsync(series.Episodes.Select(e => e.EpisodeId).ToList(), false, ct).ConfigureAwait(false);
+                if (deleteFiles)
+                {
+                    foreach (var file in series.Files)
+                    {
+                        await _api.DeleteAsync(ArrServiceKind.Sonarr, $"episodefile/{file.FileId}", ct).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        catch (ArrException e)
+        {
+            return new ArrOperationResult(ArrOutcome.Skipped, e.Reason, e.Message, false, null, [], snapshot);
+        }
+
+        return new ArrOperationResult(ArrOutcome.Done, null, null, false, null, [], snapshot with { Unmonitored = true });
+    }
+
     private static ArrOperationResult NoSnapshot(ArrSnapshot snapshot)
         => new(ArrOutcome.Skipped, ArrSkipReason.NoSnapshot, "The snapshot was skipped; call SnapshotAsync(snapshot.Target) again.", false, null, [], snapshot);
 

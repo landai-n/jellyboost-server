@@ -306,6 +306,14 @@ public sealed class StubArrClient : IArrArchiveClient
             : new ArrOperationResult(ArrOutcome.Done, null, null, false, null, [], snapshot with { Unmonitored = true }));
     }
 
+    public Task<ArrOperationResult> PruneAsync(ArrSnapshot snapshot, bool deleteFiles, CancellationToken ct = default)
+    {
+        Record(deleteFiles ? "prune-delete" : "prune-unmonitor");
+        return Task.FromResult(Down
+            ? new ArrOperationResult(ArrOutcome.Skipped, ArrSkipReason.Unreachable, "down", false, null, [], snapshot)
+            : new ArrOperationResult(ArrOutcome.Done, null, null, false, null, [], snapshot with { Unmonitored = true }));
+    }
+
     public Task<ArrOperationResult> RestoreAsync(ArrSnapshot snapshot, CancellationToken ct = default)
     {
         Record("restore");

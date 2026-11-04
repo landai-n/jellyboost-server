@@ -83,6 +83,18 @@ public interface IArrArchiveClient
     Task<ArrOperationResult> UnmonitorAsync(ArrSnapshot snapshot, CancellationToken ct = default);
 
     /// <summary>
+    /// Deletes the file records of a snapshot (DELETE moviefile / episodefile, which removes the files from the library disk) and
+    /// unmonitors the movie or its episodes, so the title stays in the arr and can be requested again. Unmonitors first, so the
+    /// arr never searches for what is being deleted. Idempotent; a file the arr no longer has counts as deleted. Used by the
+    /// automatic pruning only; never sends an LTS path.
+    /// </summary>
+    /// <param name="snapshot">The snapshot of the files to delete.</param>
+    /// <param name="deleteFiles">False to only unmonitor (files that are on LTS and unknown to the arr).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>Done, or Skipped when the arr could not be used (nothing is then deleted for the part that failed).</returns>
+    Task<ArrOperationResult> PruneAsync(ArrSnapshot snapshot, bool deleteFiles, CancellationToken ct = default);
+
+    /// <summary>
     /// Re-applies the prior monitored states, issues one RescanSeries/RescanMovie for that item, optionally waits and
     /// verifies the file was re-imported under the same episode/movie ids. Idempotent.
     /// </summary>

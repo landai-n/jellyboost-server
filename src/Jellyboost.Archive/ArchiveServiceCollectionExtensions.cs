@@ -33,6 +33,7 @@ public static class ArchiveServiceCollectionExtensions
         services.TryAddSingleton<ArchiveJobStore>();
         services.TryAddSingleton<ArchiveRequestPlanner>();
         services.TryAddSingleton<PlayedMarkService>();
+        services.TryAddSingleton<ArchiveWatchLoader>();
         services.TryAddSingleton<ArchivePolicy>();
         services.TryAddSingleton<ArchiveMover>();
         services.TryAddSingleton<ArchiveService>();

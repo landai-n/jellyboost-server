@@ -39,6 +39,18 @@ internal sealed class ArrApi
 
     public Task<JsonNode?> PostAsync(ArrServiceKind kind, string path, JsonNode body, CancellationToken ct) => SendArrAsync(kind, HttpMethod.Post, path, body, ct);
 
+    /// <summary>Deletes a record. A record that is already gone (404) counts as deleted.</summary>
+    public async Task DeleteAsync(ArrServiceKind kind, string path, CancellationToken ct)
+    {
+        try
+        {
+            await SendArrAsync(kind, HttpMethod.Delete, path, null, ct).ConfigureAwait(false);
+        }
+        catch (ArrException e) when (e.Reason == ArrSkipReason.HttpError && e.Message.EndsWith("HTTP 404.", StringComparison.Ordinal))
+        {
+        }
+    }
+
     public async Task<JsonNode?> PostReleasesAsync(ArrReleasesConnection c, string path, JsonNode body, CancellationToken ct)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, c.Url!.TrimEnd('/') + "/" + path.TrimStart('/'));
