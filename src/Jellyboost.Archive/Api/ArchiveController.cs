@@ -26,6 +26,7 @@ public class ArchiveController : ControllerBase
     private readonly FileReaderRegistry _readers;
     private readonly IArchiveDiskInfo _disk;
     private readonly ILibraryManager _libraryManager;
+    private readonly ArchivePolicy _policy;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ArchiveController"/> class.
@@ -37,6 +38,7 @@ public class ArchiveController : ControllerBase
     /// <param name="readers">The reader registry.</param>
     /// <param name="disk">The disk info.</param>
     /// <param name="libraryManager">The library manager.</param>
+    /// <param name="policy">The automatic archiving policy.</param>
     public ArchiveController(
         ArchiveInventory inventory,
         ArchiveJobStore store,
@@ -44,7 +46,8 @@ public class ArchiveController : ControllerBase
         ArchiveMover mover,
         FileReaderRegistry readers,
         IArchiveDiskInfo disk,
-        ILibraryManager libraryManager)
+        ILibraryManager libraryManager,
+        ArchivePolicy policy)
     {
         _inventory = inventory;
         _store = store;
@@ -53,6 +56,7 @@ public class ArchiveController : ControllerBase
         _readers = readers;
         _disk = disk;
         _libraryManager = libraryManager;
+        _policy = policy;
     }
 
     /// <summary>Gets the state of the archive: space, file and job counts, the current job and whether the mover is throttled.</summary>
@@ -222,6 +226,84 @@ public class ArchiveController : ControllerBase
             : tiers.Any(t => t is StorageTier.Archiving or StorageTier.Restoring or StorageTier.LtsDraining or StorageTier.StsDraining) ? "MOVING" : "MIXED";
         return new JellyboostArchiveItemTier { ItemId = itemId, Summary = summary, Files = files };
     }
+
+    /// <summary>Dry run of the automatic archiving policy: what a run would archive now and, on request, what it leaves alone and why. Works whether or not the policy is enabled.</summary>
+    /// <param name="includeExcluded">Also list the movies and seasons that were left alone, with the reason (at most 1000).</param>
+    /// <response code="200">Preview returned.</response>
+    /// <response code="400">Archiving is not enabled.</response>
+    /// <returns>The preview.</returns>
+    [HttpGet("Policy/Preview")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<JellyboostArchivePolicyPreview>> GetPolicyPreview([FromQuery] bool includeExcluded = false)
+    {
+        if (!_inventory.IsEnabled)
+        {
+            return BadRequest("Archiving is not enabled.");
+        }
+
+        var evaluation = await _policy.PreviewAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        var settings = evaluation.Settings;
+        return new JellyboostArchivePolicyPreview
+        {
+            Enabled = settings.Enabled,
+            MinAgeDays = settings.MinAgeDays,
+            UnplayedDays = settings.UnplayedDays,
+            Mode = settings.Mode,
+            TargetFreePercent = settings.TargetFreePercent,
+            Candidates = evaluation.Candidates.Select(Map).ToArray(),
+            TotalBytes = evaluation.Candidates.Sum(c => c.Bytes),
+            Excluded = includeExcluded ? evaluation.Excluded.Take(1000).Select(Map).ToArray() : [],
+            ExcludedCount = evaluation.Excluded.Count,
+            AlreadyArchived = evaluation.AlreadyArchived,
+        };
+    }
+
+    /// <summary>Runs the automatic archiving policy now: queues the archive jobs of the preview's candidates, at policy priority. Only when the policy is enabled.</summary>
+    /// <response code="200">Jobs queued.</response>
+    /// <response code="400">Archiving is not enabled.</response>
+    /// <response code="409">The policy is not enabled.</response>
+    /// <returns>What was queued.</returns>
+    [HttpPost("Policy/Run")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<JellyboostArchivePolicyRunResult>> RunPolicy()
+    {
+        if (!_inventory.IsEnabled)
+        {
+            return BadRequest("Archiving is not enabled.");
+        }
+
+        var result = await _policy.RunAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        if (!result.Ran)
+        {
+            return Conflict("The archiving policy is not enabled.");
+        }
+
+        return new JellyboostArchivePolicyRunResult
+        {
+            Items = result.Evaluation.Candidates.Count,
+            JobsQueued = result.JobsQueued,
+            TotalBytes = result.Evaluation.Candidates.Sum(c => c.Bytes),
+            Candidates = result.Evaluation.Candidates.Select(Map).ToArray(),
+        };
+    }
+
+    private static JellyboostArchivePolicyItem Map(PolicyUnit u) => new()
+    {
+        Kind = u.Kind,
+        ItemId = u.ItemId,
+        SeriesId = u.SeriesId,
+        Title = u.Title,
+        Files = u.Files.Count,
+        Bytes = u.Bytes,
+        AddedAt = u.AddedAt,
+        LastPlayedAt = u.LastPlayedAt,
+        LastAccessAt = u.LastAccessAt,
+        Reason = u.Reason,
+        Detail = u.Detail,
+    };
 
     private static JellyboostArchiveJob Map(ArchiveJob j) => new()
     {

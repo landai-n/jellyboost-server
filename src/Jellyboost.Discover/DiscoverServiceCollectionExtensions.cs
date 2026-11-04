@@ -97,6 +97,7 @@ public static class DiscoverServiceCollectionExtensions
         services.AddSingleton<DiscoverLiveWebSocketListener>();
         services.AddSingleton<IWebSocketListener>(sp => sp.GetRequiredService<DiscoverLiveWebSocketListener>());
         services.AddSingleton<DiscoverPluginImporter>();
+        services.AddSingleton<Jellyboost.Abstractions.IArchiveWatchlistSource, DiscoverArchiveWatchlist>(); // requests the archive policy must not archive
 
         // the import goes first: it saves the settings, which must not wipe the imported lists through the watcher
         services.AddHostedService<DiscoverImportService>();

@@ -662,6 +662,8 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         {
             (HttpMethod.Get, "Jellyboost/Archive/Status"),
             (HttpMethod.Get, "Jellyboost/Archive/Jobs"),
+            (HttpMethod.Get, "Jellyboost/Archive/Policy/Preview"),
+            (HttpMethod.Post, "Jellyboost/Archive/Policy/Run"),
             (HttpMethod.Post, $"Jellyboost/Archive/Items/{id}/Archive"),
             (HttpMethod.Post, $"Jellyboost/Archive/Items/{id}/Restore"),
             (HttpMethod.Get, $"Jellyboost/Archive/Items/{id}/Tier"),

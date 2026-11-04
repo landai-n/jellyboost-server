@@ -35,4 +35,19 @@ public class JellyboostArchiveConfiguration
 
     /// <summary>Gets or sets how many MB a prewarm reads from an archived file to spin its disk up.</summary>
     public int PrewarmMB { get; set; } = 4;
+
+    /// <summary>Gets or sets a value indicating whether the nightly policy archives idle items by itself. Off by default: look at the preview first.</summary>
+    public bool PolicyEnabled { get; set; }
+
+    /// <summary>Gets or sets how many days ago an item must have been added to be archived by the policy.</summary>
+    public int PolicyMinAgeDays { get; set; } = 90;
+
+    /// <summary>Gets or sets how many days nobody must have played it (or read it from the archive).</summary>
+    public int PolicyUnplayedDays { get; set; } = 60;
+
+    /// <summary>Gets or sets the mode: <c>all</c> archives every candidate, <c>untilFree</c> the oldest ones until STS has <see cref="PolicyTargetFreePercent"/> free.</summary>
+    public string PolicyMode { get; set; } = "all";
+
+    /// <summary>Gets or sets the free space (percent of the volume) that the <c>untilFree</c> mode aims for on STS.</summary>
+    public int PolicyTargetFreePercent { get; set; } = 20;
 }
