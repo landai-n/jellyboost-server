@@ -194,9 +194,10 @@ public sealed class PruneExecutor
         return null;
     }
 
-    // An arr that is not configured, or does not know the title, is not tracking the files: nothing to wait for.
+    // Only an arr that answered "I don't know this title" is safe to prune without: an unconfigured arr or a path
+    // that maps to no arr folder usually means lost settings, and deleting then would let the arr download it again.
     private static bool MustWait(ArrSnapshot snapshot)
-        => snapshot.SkipReason is not (ArrSkipReason.Unconfigured or ArrSkipReason.NotInArr or ArrSkipReason.PathNotMapped);
+        => snapshot.SkipReason is not ArrSkipReason.NotInArr;
 
     private ArrTarget? BuildTarget(BaseItem root, List<Piece> onSts)
     {
