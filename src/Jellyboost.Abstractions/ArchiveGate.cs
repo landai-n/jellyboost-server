@@ -37,6 +37,25 @@ public static class ArchiveGate
     /// <summary>Gets or sets the activity listener (prewarm). Null while the archive is off.</summary>
     public static IArchiveActivity? Activity { get; set; }
 
+    /// <summary>Gets or sets the pre-roll listener (warm-up of the item behind an intro). Independent of the archive: it also works without an LTS root.</summary>
+    public static IPrerollActivity? Preroll { get; set; }
+
+    /// <summary>Tells Jellyboost that intros were served for an item (warm-up). Never throws and never blocks.</summary>
+    /// <param name="itemId">The item that plays after the intros.</param>
+    /// <param name="userId">The user.</param>
+    /// <param name="introIds">The intro item ids.</param>
+    public static void NotifyIntrosServed(Guid itemId, Guid userId, System.Collections.Generic.IReadOnlyList<Guid> introIds)
+    {
+        try
+        {
+            Preroll?.OnIntrosServed(itemId, userId, introIds);
+        }
+        catch (Exception)
+        {
+            // warm-up is best effort and must never fail an intros request
+        }
+    }
+
     /// <summary>
     /// Makes a file result count as a reader of <paramref name="path"/> for the time the response is written. A no-op while
     /// archiving is off.

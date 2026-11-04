@@ -181,6 +181,11 @@ public class UserLibraryController : BaseJellyfinApiController
         }
 
         var items = await _libraryManager.GetIntros(item, user).ConfigureAwait(false);
+        if (items.Any())
+        {
+            Jellyboost.Abstractions.ArchiveGate.NotifyIntrosServed(item.Id, user.Id, items.Select(i => i.Id).ToArray()); // JELLYBOOST: an intro is about to play, warm the item behind it up meanwhile
+        }
+
         var dtoOptions = new DtoOptions().AddClientFields(User);
         var dtos = items.Select(i => _dtoService.GetBaseItemDto(i, dtoOptions, user)).ToArray();
 

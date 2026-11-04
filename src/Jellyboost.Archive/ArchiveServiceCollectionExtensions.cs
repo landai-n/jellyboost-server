@@ -42,6 +42,8 @@ public static class ArchiveServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveWorker>());
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveTriggers>());
         services.AddHostedService(sp => sp.GetRequiredService<ArchiveReconciler>());
+        services.TryAddSingleton<PrerollWarmup>();
+        services.AddHostedService(sp => sp.GetRequiredService<PrerollWarmup>());
         return services;
     }
 }

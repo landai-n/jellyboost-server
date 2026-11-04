@@ -56,6 +56,24 @@ public sealed class ArchiveOptions
     /// <summary>Gets or sets how long the same file is not prewarmed again.</summary>
     public TimeSpan PrewarmDebounce { get; set; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>Gets or sets a value indicating whether an intro request warms up the title behind it.</summary>
+    public bool PrerollWarmupEnabled { get; set; } = true;
+
+    /// <summary>Gets or sets how many bytes of an STS file the warm-up reads (0 = none).</summary>
+    public long PrerollStsHeadBytes { get; set; } = 16L * 1024 * 1024;
+
+    /// <summary>Gets or sets a value indicating whether the warm-up extracts embedded text subtitles of STS titles.</summary>
+    public bool PrerollExtractSubtitles { get; set; } = true;
+
+    /// <summary>Gets or sets how long a repeated intro request for the same user and item is ignored.</summary>
+    public TimeSpan PrerollDebounce { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>Gets or sets how many warm-ups run at the same time (more wait, then run).</summary>
+    public int PrerollMaxParallel { get; set; } = 2;
+
+    /// <summary>Gets or sets the longest a warm-up may run.</summary>
+    public TimeSpan PrerollMaxDuration { get; set; } = TimeSpan.FromMinutes(10);
+
     /// <summary>Gets or sets the age after which the leak sweep drops a transcode reader no session explains.</summary>
     public TimeSpan ReaderLeakAge { get; set; } = TimeSpan.FromMinutes(10);
 
@@ -80,6 +98,9 @@ public sealed class ArchiveOptions
             LtsDeleteWindowStartHour = config.LtsDeleteWindowStartHour,
             LtsDeleteWindowEndHour = config.LtsDeleteWindowEndHour,
             PrewarmBytes = Math.Max(0, config.PrewarmMB) * 1024L * 1024,
+            PrerollWarmupEnabled = config.PrerollWarmupEnabled,
+            PrerollStsHeadBytes = Math.Max(0, config.PrerollStsHeadMB) * 1024L * 1024,
+            PrerollExtractSubtitles = config.PrerollExtractSubtitles,
         };
     }
 }
