@@ -1053,6 +1053,101 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         }
     }
 
+    [Fact]
+    public async Task KeepForever_Batch_States_Visibility_InheritedSeasons_Rights_UnknownIds_AndCap()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-kfb", ["Kb1 (2001)", "Kb2 (2002)"]);
+        var shows = await MakeSeriesAsync("pr-tv-kfb", [("Batch Show", [1, 1]), ("Loose Show", [1])], 60_000);
+        SetConfig(c => c.Enabled = false); // the button stays while pruning is off
+        var admin = await CamelClientAsync();
+        var adminId = await UserIdAsync(admin);
+        using (var created = await admin.PostAsJsonAsync("/Users/New", new { Name = "keep-batch", Password = "viewer-pw-3" }))
+        {
+            Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        }
+
+        using var viewer = await LoginAsync("keep-batch", "viewer-pw-3");
+        viewer.DefaultRequestHeaders.Accept.ParseAdd("application/json; profile=\"CamelCase\"");
+        var discover = _f.Services.GetRequiredService<IServerConfigurationManager>().GetConfiguration<JellyboostDiscoverConfiguration>(JellyboostDiscoverConfiguration.Key);
+        var before = discover.RequestUsers.ToList();
+        try
+        {
+            discover.RequestUsers = [adminId.ToString("N")]; // the viewer may not change anything
+            await Prune.SetKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None);
+            await Prune.SetKeepForeverAsync(shows[0].SeriesId, Admin.Id, CancellationToken.None);
+            await Prune.SetKeepForeverAsync(shows[1].Seasons[0], Admin.Id, CancellationToken.None);
+
+            var ids = new[]
+            {
+                movies[0].Item.Id, movies[1].Item.Id, shows[0].SeriesId, shows[0].Seasons[0], shows[0].Seasons[1],
+                shows[1].SeriesId, shows[1].Seasons[0], shows[0].Episodes[0].Id, Guid.NewGuid(), movies[0].Item.Id,
+            };
+            using var response = await viewer.PostAsJsonAsync("/Jellyboost/Prune/KeepForever/States", new { ItemIds = ids });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+            Assert.False(json.GetProperty("canChange").GetBoolean());
+            Assert.False(json.GetProperty("enabled").GetBoolean());
+            var kept = json.GetProperty("kept");
+            Assert.Equal(7, kept.EnumerateObject().Count()); // the episode and the unknown id are left out, the duplicate counted once
+
+            bool Flag(Guid id, string name) => kept.GetProperty(id.ToString("N")).GetProperty(name).GetBoolean();
+            Assert.True(Flag(movies[0].Item.Id, "kept"));
+            Assert.False(Flag(movies[0].Item.Id, "inherited"));
+            Assert.False(Flag(movies[1].Item.Id, "kept"));
+            Assert.True(Flag(shows[0].SeriesId, "kept"));
+            Assert.False(Flag(shows[0].SeriesId, "inherited"));
+            Assert.True(Flag(shows[0].Seasons[0], "kept")); // through the series
+            Assert.True(Flag(shows[0].Seasons[0], "inherited"));
+            Assert.True(Flag(shows[0].Seasons[1], "inherited"));
+            Assert.False(Flag(shows[1].SeriesId, "kept"));
+            Assert.True(Flag(shows[1].Seasons[0], "kept")); // its own flag
+            Assert.False(Flag(shows[1].Seasons[0], "inherited"));
+            Assert.False(kept.TryGetProperty(shows[0].Episodes[0].Id.ToString("N"), out _));
+
+            // library access taken away: nothing of what they cannot see is reported
+            var limited = Users.GetUserByName("keep-batch")!;
+            limited.SetPermission(PermissionKind.EnableAllFolders, false);
+            limited.SetPreference(PreferenceKind.EnabledFolders, Array.Empty<Guid>());
+            await Users.UpdateUserAsync(limited);
+            using (var hidden = await viewer.PostAsJsonAsync("/Jellyboost/Prune/KeepForever/States", new { ItemIds = ids }))
+            {
+                Assert.Empty(JsonDocument.Parse(await hidden.Content.ReadAsStringAsync()).RootElement.GetProperty("kept").EnumerateObject());
+            }
+
+            limited.SetPermission(PermissionKind.EnableAllFolders, true);
+            await Users.UpdateUserAsync(limited);
+
+            // the people who may change it are told so
+            discover.RequestUsers = [];
+            using (var requester = await viewer.PostAsJsonAsync("/Jellyboost/Prune/KeepForever/States", new { ItemIds = new[] { movies[1].Item.Id } }))
+            {
+                Assert.True(JsonDocument.Parse(await requester.Content.ReadAsStringAsync()).RootElement.GetProperty("canChange").GetBoolean());
+            }
+
+            // the batch has a cap, and needs a session
+            using (var tooMany = await admin.PostAsJsonAsync("/Jellyboost/Prune/KeepForever/States", new { ItemIds = Enumerable.Range(0, 501).Select(_ => Guid.NewGuid()).ToArray() }))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+            }
+
+            using (var atCap = await admin.PostAsJsonAsync("/Jellyboost/Prune/KeepForever/States", new { ItemIds = Enumerable.Range(0, 500).Select(_ => Guid.NewGuid()).ToArray() }))
+            {
+                Assert.Equal(HttpStatusCode.OK, atCap.StatusCode);
+                Assert.Empty(JsonDocument.Parse(await atCap.Content.ReadAsStringAsync()).RootElement.GetProperty("kept").EnumerateObject());
+            }
+
+            using (var anonymous = _f.CreateClient())
+            using (var unauthorized = await anonymous.PostAsJsonAsync("/Jellyboost/Prune/KeepForever/States", new { ItemIds = ids }))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+            }
+        }
+        finally
+        {
+            discover.RequestUsers = before;
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private async Task<HttpClient> CamelClientAsync()

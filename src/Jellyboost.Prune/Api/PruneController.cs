@@ -154,6 +154,47 @@ public class PruneController : ControllerBase
         return MapState(state, userId, []);
     }
 
+    /// <summary>The most titles one batch read answers for.</summary>
+    internal const int MaxKeepForeverBatch = 500;
+
+    /// <summary>Gets where many titles stand with "Keep forever" in one request (cards and lists). Titles the user cannot see, episodes and unknown ids are left out.</summary>
+    /// <param name="request">The titles.</param>
+    /// <response code="200">States returned.</response>
+    /// <response code="400">Too many titles.</response>
+    /// <returns>Whether the user may change it, whether pruning is on, and the state of each title.</returns>
+    [HttpPost("KeepForever/States")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<JellyboostPruneKeepForeverStates>> GetKeepForeverStates([FromBody] JellyboostPruneKeepForeverStatesRequest request)
+    {
+        if (UserId is not { } userId)
+        {
+            return Forbid();
+        }
+
+        if (request.ItemIds.Length > MaxKeepForeverBatch)
+        {
+            return BadRequest($"At most {MaxKeepForeverBatch} titles at once.");
+        }
+
+        var states = await _service.GetKeepForeverStatesAsync(request.ItemIds, HttpContext.RequestAborted).ConfigureAwait(false);
+        var user = IsAdministrator ? null : _users.GetUserById(userId);
+        var result = new JellyboostPruneKeepForeverStates
+        {
+            CanChange = _service.CanKeep(userId, IsAdministrator),
+            Enabled = _service.GetSettings().Enabled,
+        };
+        foreach (var (id, state) in states)
+        {
+            if (IsAdministrator || (user is not null && state.Item.IsVisibleStandalone(user)))
+            {
+                result.Kept[id.ToString("N", System.Globalization.CultureInfo.InvariantCulture)] = new JellyboostPruneKeepForeverFlag { Kept = state.Kept, Inherited = state.Inherited };
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>Keeps a title forever: pruning never deletes it (a series: all its seasons, future ones too). Notices announced for it are withdrawn.</summary>
     /// <param name="itemId">The title.</param>
     /// <response code="200">Kept (or already kept).</response>

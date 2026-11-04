@@ -98,6 +98,36 @@ public class JellyboostPruneKeepForeverState
     public JellyboostPruneNotice[] Replacements { get; set; } = [];
 }
 
+/// <summary>The request of the batch read of "Keep forever".</summary>
+public class JellyboostPruneKeepForeverStatesRequest
+{
+    /// <summary>Gets or sets the titles (movies, series, seasons); at most 500.</summary>
+    public Guid[] ItemIds { get; set; } = [];
+}
+
+/// <summary>Whether one title is kept forever (the batch read).</summary>
+public class JellyboostPruneKeepForeverFlag
+{
+    /// <summary>Gets or sets a value indicating whether pruning will never delete it.</summary>
+    public bool Kept { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether it is only kept through its series.</summary>
+    public bool Inherited { get; set; }
+}
+
+/// <summary>Where many titles stand with "Keep forever": what the buttons of cards and lists read, in one request.</summary>
+public class JellyboostPruneKeepForeverStates
+{
+    /// <summary>Gets or sets a value indicating whether the calling user may change it.</summary>
+    public bool CanChange { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether automatic pruning is switched on.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Gets or sets the state of each movie, series and season the user can see, by item id (32 hex digits). Other ids are absent.</summary>
+    public Dictionary<string, JellyboostPruneKeepForeverFlag> Kept { get; set; } = [];
+}
+
 /// <summary>One entry of the "Keep forever" list (administrators).</summary>
 public class JellyboostPruneKeepForeverEntry
 {

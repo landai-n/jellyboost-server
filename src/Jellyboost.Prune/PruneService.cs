@@ -66,6 +66,12 @@ public sealed record PruneKeepResult(string Outcome, PruneNotice? Notice, IReadO
 /// <param name="Flag">The flag that protects it (its own, or the series').</param>
 public sealed record PruneKeepForeverState(BaseItem Item, string Kind, bool Kept, bool Inherited, PruneKeepForever? Flag);
 
+/// <summary>Where a movie, series or season stands with "Keep forever" (the batch read).</summary>
+/// <param name="Item">The title.</param>
+/// <param name="Kept">True when pruning will never delete it.</param>
+/// <param name="Inherited">True when only the series is flagged.</param>
+public sealed record PruneKeepForeverBatchState(BaseItem Item, bool Kept, bool Inherited);
+
 /// <summary>The outcome of changing "Keep forever".</summary>
 /// <param name="Outcome"><c>set</c>, <c>already</c>, <c>removed</c>, <c>not-kept</c>, <c>inherited</c> or <c>not-found</c>.</param>
 /// <param name="State">The state afterwards.</param>
@@ -508,6 +514,30 @@ public sealed class PruneService : IDisposable
         }
 
         return new PruneKeepForeverState(item, kind, false, false, null);
+    }
+
+    /// <summary>Finds where many movies, series and seasons stand with "Keep forever", reading the flags once. Other ids (episodes, unknown) are left out.</summary>
+    /// <param name="itemIds">The ids.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The states by item id.</returns>
+    public async Task<IReadOnlyDictionary<Guid, PruneKeepForeverBatchState>> GetKeepForeverStatesAsync(IEnumerable<Guid> itemIds, CancellationToken ct)
+    {
+        var forever = await GetKeepForeverIdsAsync(ct).ConfigureAwait(false);
+        var result = new Dictionary<Guid, PruneKeepForeverBatchState>();
+        foreach (var id in itemIds.Distinct())
+        {
+            var item = _libraryManager.GetItemById(id);
+            if (item is not (Movie or Series or Season))
+            {
+                continue;
+            }
+
+            var own = forever.Contains(item.Id);
+            var inherited = !own && item is Season season && season.SeriesId != Guid.Empty && forever.Contains(season.SeriesId);
+            result[id] = new PruneKeepForeverBatchState(item, own || inherited, inherited);
+        }
+
+        return result;
     }
 
     /// <summary>
