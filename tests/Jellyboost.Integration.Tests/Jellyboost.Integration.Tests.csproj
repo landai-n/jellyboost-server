@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\Jellyfin.Server\Jellyfin.Server.csproj" />
     <ProjectReference Include="..\..\src\Jellyboost.Archive\Jellyboost.Archive.csproj" />
     <ProjectReference Include="..\..\src\Jellyboost.Data\Jellyboost.Data.csproj" />
+    <ProjectReference Include="..\..\src\Jellyboost.Prune\Jellyboost.Prune.csproj" />
     <ProjectReference Include="..\..\src\Jellyboost.Releases\Jellyboost.Releases.csproj" />
     <!-- reuses JellyfinApplicationFactory and AuthHelper -->
     <ProjectReference Include="..\Jellyfin.Server.Integration.Tests\Jellyfin.Server.Integration.Tests.csproj" />

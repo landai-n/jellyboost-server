@@ -77,6 +77,8 @@
     <ProjectReference Include="..\src\Jellyboost.Archive\Jellyboost.Archive.csproj" />
     <!-- JELLYBOOST: Releases -->
     <ProjectReference Include="..\src\Jellyboost.Releases\Jellyboost.Releases.csproj" />
+    <!-- JELLYBOOST: Prune -->
+    <ProjectReference Include="..\src\Jellyboost.Prune\Jellyboost.Prune.csproj" />
   </ItemGroup>
 
   <ItemGroup>
