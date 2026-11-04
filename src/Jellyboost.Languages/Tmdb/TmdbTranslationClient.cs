@@ -94,15 +94,43 @@ public sealed class TmdbTranslationClient : ITmdbTranslationSource, IDisposable
     /// <inheritdoc />
     public async Task<IReadOnlyList<TmdbTranslation>> GetTranslationsAsync(string kind, int tmdbId, CancellationToken ct)
     {
-        var body = await GetAsync<TranslationsBody>($"{kind}/{tmdbId.ToString(CultureInfo.InvariantCulture)}/translations", ct).ConfigureAwait(false);
-        return body?.Translations
+        var id = tmdbId.ToString(CultureInfo.InvariantCulture);
+        if (kind == "collection")
+        {
+            var collection = await GetAsync<TranslationsBody>($"collection/{id}/translations", ct).ConfigureAwait(false);
+            return collection is null ? [] : Map(new DetailsBody { Translations = collection });
+        }
+
+        // the details carry the original language and title, which the translation in that language leaves out
+        var body = await GetAsync<DetailsBody>($"{kind}/{id}?append_to_response=translations", ct).ConfigureAwait(false);
+        return body is null ? [] : Map(body);
+    }
+
+    /// <summary>
+    /// The languages of a title. TMDB leaves the title of the original language empty, since it is the original title
+    /// ("Mon garçon", in French, has an empty French title): that title is filled from the original title, in an entry
+    /// added when TMDB has none in that language.
+    /// </summary>
+    /// <param name="body">The details with their translations.</param>
+    /// <returns>The languages.</returns>
+    internal static IReadOnlyList<TmdbTranslation> Map(DetailsBody body)
+    {
+        var original = Blank(body.OriginalLanguage)?.ToLowerInvariant();
+        var originalTitle = Blank(body.OriginalTitle ?? body.OriginalName);
+        var translations = (body.Translations?.Translations ?? [])
             .Where(t => !string.IsNullOrEmpty(t.Language))
             .Select(t => new TmdbTranslation(
                 string.IsNullOrEmpty(t.Country) ? t.Language! : t.Language + "-" + t.Country,
-                Blank(t.Data?.Title ?? t.Data?.Name),
+                Blank(t.Data?.Title ?? t.Data?.Name) ?? (t.Language == original ? originalTitle : null),
                 Blank(t.Data?.Overview),
                 Blank(t.Data?.Tagline)))
-            .ToArray() ?? [];
+            .ToList();
+        if (original is not null && originalTitle is not null && !translations.Any(t => LanguageTags.Base(t.Tag) == original))
+        {
+            translations.Add(new TmdbTranslation(original, originalTitle, null, null));
+        }
+
+        return translations;
     }
 
     /// <inheritdoc />
@@ -176,13 +204,31 @@ public sealed class TmdbTranslationClient : ITmdbTranslationSource, IDisposable
         }
     }
 
-    private sealed class TranslationsBody
+    /// <summary>A movie's or a series' details, with its translations appended.</summary>
+    internal sealed class DetailsBody
+    {
+        [JsonPropertyName("original_language")]
+        public string? OriginalLanguage { get; set; }
+
+        [JsonPropertyName("original_title")]
+        public string? OriginalTitle { get; set; }
+
+        [JsonPropertyName("original_name")]
+        public string? OriginalName { get; set; }
+
+        [JsonPropertyName("translations")]
+        public TranslationsBody? Translations { get; set; }
+    }
+
+    /// <summary>The translations of a title.</summary>
+    internal sealed class TranslationsBody
     {
         [JsonPropertyName("translations")]
         public List<TranslationEntry> Translations { get; set; } = [];
     }
 
-    private sealed class TranslationEntry
+    /// <summary>One translation.</summary>
+    internal sealed class TranslationEntry
     {
         [JsonPropertyName("iso_639_1")]
         public string? Language { get; set; }
@@ -194,7 +240,8 @@ public sealed class TmdbTranslationClient : ITmdbTranslationSource, IDisposable
         public TranslationData? Data { get; set; }
     }
 
-    private sealed class TranslationData
+    /// <summary>The text of one translation.</summary>
+    internal sealed class TranslationData
     {
         [JsonPropertyName("title")]
         public string? Title { get; set; }
