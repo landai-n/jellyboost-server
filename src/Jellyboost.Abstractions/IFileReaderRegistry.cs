@@ -41,6 +41,16 @@ public interface IArchiveActivity
     void OnItemDetails(Guid itemId, Guid userId);
 }
 
+/// <summary>Reports that a user is about to play intros (pre-rolls) before an item, so the server can warm the item up meanwhile.</summary>
+public interface IPrerollActivity
+{
+    /// <summary>The intros of an item were served (non-empty). Must return quickly and never throw.</summary>
+    /// <param name="itemId">The item that plays after the intros.</param>
+    /// <param name="userId">The requesting user.</param>
+    /// <param name="introIds">The ids of the intro items that will play first.</param>
+    void OnIntrosServed(Guid itemId, Guid userId, System.Collections.Generic.IReadOnlyList<Guid> introIds);
+}
+
 /// <summary>Registry used while the archive is off: nothing is tracked.</summary>
 public sealed class NullFileReaderRegistry : IFileReaderRegistry
 {

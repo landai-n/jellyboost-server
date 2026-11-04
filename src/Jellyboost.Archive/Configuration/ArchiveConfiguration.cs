@@ -36,6 +36,15 @@ public class JellyboostArchiveConfiguration
     /// <summary>Gets or sets how many MB a prewarm reads from an archived file to spin its disk up.</summary>
     public int PrewarmMB { get; set; } = 4;
 
+    /// <summary>Gets or sets a value indicating whether the seconds of an intro (pre-roll) are used to warm up the title behind it. Works with or without an LTS root.</summary>
+    public bool PrerollWarmupEnabled { get; set; } = true;
+
+    /// <summary>Gets or sets how many MB of an STS file are read to warm the page cache during an intro (0 = off). Archived files use <see cref="PrewarmMB"/> instead.</summary>
+    public int PrerollStsHeadMB { get; set; } = 16;
+
+    /// <summary>Gets or sets a value indicating whether embedded text subtitles of an STS title are extracted into the cache during an intro.</summary>
+    public bool PrerollExtractSubtitles { get; set; } = true;
+
     /// <summary>Gets or sets a value indicating whether the nightly policy archives idle items by itself. Off by default: look at the preview first.</summary>
     public bool PolicyEnabled { get; set; }
 
