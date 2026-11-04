@@ -82,6 +82,10 @@ public sealed class ReleasesItem
     [JsonPropertyName("episode")]
     public int? Episode { get; set; }
 
+    /// <summary>Gets or sets the path of the file in the arr's namespace (<c>path</c> in <c>item_view</c>); null when the item has none.</summary>
+    [JsonPropertyName("path")]
+    public string? Path { get; set; }
+
     /// <summary>Gets or sets the original language of the title.</summary>
     [JsonPropertyName("originalLanguage")]
     public string? OriginalLanguage { get; set; }

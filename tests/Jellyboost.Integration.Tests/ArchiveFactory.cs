@@ -274,6 +274,8 @@ public sealed class StubArrClient : IArrArchiveClient
         }
 
         SnapshotTargets = [];
+        Titles = null;
+        OnRescan = null;
         Down = false;
     }
 
@@ -313,6 +315,35 @@ public sealed class StubArrClient : IArrArchiveClient
     }
 
     public Task<ArrResolvedPath?> ResolveAsync(string jellyfinPath, CancellationToken ct = default) => Task.FromResult<ArrResolvedPath?>(null);
+
+    /// <summary>Gets or sets what the stub answers to a title lookup (null = the arr has no such title).</summary>
+    public Func<ArrTitleQuery, ArrTitleInfo?>? Titles { get; set; }
+
+    /// <summary>Gets or sets a callback run when the arr is asked to rescan a title.</summary>
+    public Action<ArrTitleQuery>? OnRescan { get; set; }
+
+    public Task<ArrTitleInfo?> FindTitleAsync(ArrTitleQuery query, CancellationToken ct = default)
+    {
+        Record("find-title");
+        if (Down)
+        {
+            throw new ArrUnavailableException(ArrSkipReason.Unreachable, "down");
+        }
+
+        return Task.FromResult(Titles?.Invoke(query));
+    }
+
+    public Task<bool> RescanTitleAsync(ArrTitleQuery query, CancellationToken ct = default)
+    {
+        Record("rescan");
+        if (Down)
+        {
+            return Task.FromResult(false);
+        }
+
+        OnRescan?.Invoke(query);
+        return Task.FromResult(true);
+    }
 
     private void Record(string call)
     {

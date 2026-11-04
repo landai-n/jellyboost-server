@@ -27,6 +27,11 @@ public interface IReleasesClient
     /// <param name="ct">The cancellation token.</param>
     /// <returns>False when no active walk has this id.</returns>
     Task<bool> CancelWalkAsync(int walkId, CancellationToken ct);
+
+    /// <summary>Asks arr-releases to read Radarr and Sonarr again (POST /rescan), so it learns files the arrs imported since. Best effort: failures are ignored.</summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>True when arr-releases queued the rescan.</returns>
+    Task<bool> RescanAsync(CancellationToken ct);
 }
 
 /// <summary>Typed client of arr-releases: bearer token from <see cref="IReleasesConnectionProvider"/>, errors mapped to <see cref="ReleasesException"/>.</summary>
@@ -75,6 +80,20 @@ public sealed class ReleasesClient : IReleasesClient
             return true;
         }
         catch (ReleasesException e) when (e.Failure == ReleasesFailure.NotFound)
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RescanAsync(CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync(HttpMethod.Post, "rescan", new JsonObject(), ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ReleasesException)
         {
             return false;
         }

@@ -69,10 +69,9 @@ public sealed class ArrArchiveClient : IArrArchiveClient
 
     private sealed record SeriesFileHit(JsonNode Series, JsonNode File, IReadOnlyList<JsonNode> Episodes, ArrResolvedPath Resolved);
 
-    private async Task<MovieHit?> ResolveMovieAsync(string? jellyfinPath, int? tmdbId, string? imdbId, CancellationToken ct)
+    private async Task<JsonNode?> FindMovieAsync(string? arrFile, int? tmdbId, string? imdbId, CancellationToken ct)
     {
         JsonNode? movie = null;
-        string? arrFile = jellyfinPath is null ? null : _paths.ToArr(ArrServiceKind.Radarr, jellyfinPath);
         if (tmdbId is > 0)
         {
             movie = (await _api.GetAsync(ArrServiceKind.Radarr, $"movie?tmdbId={tmdbId}", ct).ConfigureAwait(false) as JsonArray)?.FirstOrDefault();
@@ -87,6 +86,14 @@ public sealed class ArrArchiveClient : IArrArchiveClient
                 .OrderByDescending(m => S(m, "path")?.Length ?? 0)
                 .FirstOrDefault();
         }
+
+        return movie;
+    }
+
+    private async Task<MovieHit?> ResolveMovieAsync(string? jellyfinPath, int? tmdbId, string? imdbId, CancellationToken ct)
+    {
+        string? arrFile = jellyfinPath is null ? null : _paths.ToArr(ArrServiceKind.Radarr, jellyfinPath);
+        var movie = await FindMovieAsync(arrFile, tmdbId, imdbId, ct).ConfigureAwait(false);
 
         if (movie is null)
         {
@@ -162,6 +169,86 @@ public sealed class ArrArchiveClient : IArrArchiveClient
             ?.Where(e => e is not null && I(e, "episodeFileId") == fileId).Select(e => e!).ToList() ?? [];
         return new SeriesFileHit(series, file, episodes, new ArrResolvedPath(
             ArrServiceKind.Sonarr, null, seriesId, fileId, episodes.Select(e => I(e, "id")!.Value).ToList(), folder, rel));
+    }
+
+    // ---- Title (original language, rescan) -------------------------------------------------------
+
+    /// <inheritdoc />
+    public async Task<ArrTitleInfo?> FindTitleAsync(ArrTitleQuery query, CancellationToken ct = default)
+    {
+        try
+        {
+            return (await FindTitleNodeAsync(query, ct).ConfigureAwait(false)) is { } hit ? InfoOf(query.Service, hit) : null;
+        }
+        catch (ArrException e)
+        {
+            throw new ArrUnavailableException(e.Reason, e.Message);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RescanTitleAsync(ArrTitleQuery query, CancellationToken ct = default)
+    {
+        try
+        {
+            if (await FindTitleNodeAsync(query, ct).ConfigureAwait(false) is not { } hit || I(hit, "id") is not { } id)
+            {
+                return false;
+            }
+
+            var command = query.Service == ArrServiceKind.Radarr
+                ? new JsonObject { ["name"] = "RescanMovie", ["movieId"] = id }
+                : new JsonObject { ["name"] = "RescanSeries", ["seriesId"] = id };
+            await _api.PostAsync(query.Service, "command", command, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ArrException e)
+        {
+            _logger.LogInformation("{Service} rescan skipped: {Message}", query.Service, e.Message);
+            return false;
+        }
+    }
+
+    private static ArrTitleInfo InfoOf(ArrServiceKind service, JsonNode node)
+        => new(service, I(node, "id")!.Value, S(node, "title"), node["originalLanguage"] is JsonObject lang ? S(lang, "name") : S(node, "originalLanguage"));
+
+    private async Task<JsonNode?> FindTitleNodeAsync(ArrTitleQuery query, CancellationToken ct)
+    {
+        EnsureConfigured(query.Service);
+        string? jellyfinPath = query.Path;
+        if (jellyfinPath is not null)
+        {
+            _paths.Guard.Ensure(jellyfinPath);
+        }
+
+        if (query.Service == ArrServiceKind.Radarr)
+        {
+            string? arrFile = null;
+            if (jellyfinPath is not null)
+            {
+                try
+                {
+                    arrFile = _paths.ToArr(ArrServiceKind.Radarr, jellyfinPath);
+                }
+                catch (ArrPathNotMappedException)
+                {
+                    // the provider ids may still match
+                }
+            }
+
+            var movie = await FindMovieAsync(arrFile, query.TmdbId, query.ImdbId, ct).ConfigureAwait(false);
+            return movie is not null && I(movie, "id") is not null ? movie : null;
+        }
+
+        try
+        {
+            var series = (await FindSeriesAsync(jellyfinPath, query.TvdbId, ct).ConfigureAwait(false))?.Series;
+            return series is not null && I(series, "id") is not null ? series : null;
+        }
+        catch (ArrPathNotMappedException)
+        {
+            return null;
+        }
     }
 
     // ---- Snapshot --------------------------------------------------------------------------------

@@ -109,6 +109,21 @@ public sealed record ArrTarget
         => new() { Service = ArrServiceKind.Sonarr, Paths = paths.ToList(), TvdbId = tvdbId, Episodes = episodes?.ToList() ?? [] };
 }
 
+/// <summary>What to look a movie or series up by in the arr. Paths are STS paths as Jellyfin sees them.</summary>
+/// <param name="Service">Radarr (movie) or Sonarr (series).</param>
+/// <param name="TmdbId">TMDB id (movies).</param>
+/// <param name="ImdbId">IMDb id (movies).</param>
+/// <param name="TvdbId">TVDB id (series).</param>
+/// <param name="Path">A file of the title (Jellyfin path, never LTS), used when no provider id matches.</param>
+public sealed record ArrTitleQuery(ArrServiceKind Service, int? TmdbId, string? ImdbId, int? TvdbId, string? Path);
+
+/// <summary>A movie or series as the arr knows it.</summary>
+/// <param name="Service">Radarr or Sonarr.</param>
+/// <param name="Id">Movie or series id in the arr.</param>
+/// <param name="Title">Title.</param>
+/// <param name="OriginalLanguage">Original language name as the arr spells it (for example French); null when the arr does not say.</param>
+public sealed record ArrTitleInfo(ArrServiceKind Service, int Id, string? Title, string? OriginalLanguage);
+
 /// <summary>Why a snapshot or an operation was skipped. The archive proceeds; the mover retries later.</summary>
 public enum ArrSkipReason
 {

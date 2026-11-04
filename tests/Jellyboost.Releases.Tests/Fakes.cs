@@ -105,3 +105,39 @@ public static class Make
         return new ArrSnapshot { Captured = true, CreatedAt = DateTimeOffset.UnixEpoch, Tiers = [new ArrTier(stsPath, tier.ToString(), "T" + tier, tier.ToString(), "T" + tier, app, id, raw)] };
     }
 }
+
+public sealed class FakeLocal : Dictionary<string, ReleasesItem>, ILocalTierSource
+{
+    public List<string> Asked { get; } = [];
+
+    public Task<ReleasesItem?> MeasureAsync(ReleasesFile file, CancellationToken ct)
+    {
+        Asked.Add(file.StsPath);
+        return Task.FromResult(TryGetValue(file.StsPath, out var item) ? item : null);
+    }
+}
+
+public sealed class FakePreparation : IReleasesPreparation
+{
+    public string Phase { get; set; } = "restoring";
+
+    public HashSet<Guid> Pending { get; } = [];
+
+    public List<(Guid Item, Guid? User)> Begun { get; } = [];
+
+    public List<Guid> Cancelled { get; } = [];
+
+    public PreparationState? Get(Guid itemId) => Pending.Contains(itemId) ? new PreparationState(Phase) : null;
+
+    public Task<bool> BeginAsync(Guid itemId, IReadOnlyList<ReleasesFile> files, Guid? userId, CancellationToken ct)
+    {
+        Begun.Add((itemId, userId));
+        return Task.FromResult(Pending.Add(itemId));
+    }
+
+    public Task<bool> CancelAsync(Guid itemId, CancellationToken ct)
+    {
+        Cancelled.Add(itemId);
+        return Task.FromResult(Pending.Remove(itemId));
+    }
+}

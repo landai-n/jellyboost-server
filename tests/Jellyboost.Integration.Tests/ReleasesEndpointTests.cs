@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Jellyboost.Archive;
 using Jellyboost.Archive.Arr;
+using Jellyboost.Data.Entities;
 using Jellyboost.Discover.Configuration;
 using Jellyboost.Releases;
 using Jellyfin.Server.Integration.Tests;
@@ -38,6 +39,9 @@ public sealed class FakeArrReleases : HttpMessageHandler
     /// <summary>Gets or sets the answer to POST /lookup.</summary>
     public string Lookup { get; set; } = """{"items":[]}""";
 
+    /// <summary>Gets or sets an answer computed from the request body; takes precedence over <see cref="Lookup"/>.</summary>
+    public Func<string, string>? LookupFor { get; set; }
+
     /// <summary>Gets or sets a value indicating whether the service is unreachable.</summary>
     public bool Down { get; set; }
 
@@ -66,7 +70,8 @@ public sealed class FakeArrReleases : HttpMessageHandler
         var (status, text) = route switch
         {
             _ when request.Headers.Authorization?.ToString() != "Bearer " + Token => (HttpStatusCode.Unauthorized, """{"error":"unauthorized"}"""),
-            "POST /lookup" => (HttpStatusCode.OK, Lookup),
+            "POST /lookup" => (HttpStatusCode.OK, LookupFor?.Invoke(body) ?? Lookup),
+            "POST /rescan" => (HttpStatusCode.Accepted, """{"queued":true}"""),
             "POST /walks" => (HttpStatusCode.Created, """{"walks":[{"id":42,"app":"radarr","itemId":5,"created":true}]}"""),
             _ => (HttpStatusCode.NotFound, """{"error":"not found"}"""),
         };
@@ -77,7 +82,26 @@ public sealed class FakeArrReleases : HttpMessageHandler
 /// <summary>The archive test server with arr-releases replaced by <see cref="FakeArrReleases"/>.</summary>
 public sealed class ReleasesFactory : ArchiveFactory
 {
+    public ReleasesFactory()
+    {
+    }
+
+    internal ReleasesFactory(ArchiveFactoryOptions options)
+        : base(options)
+    {
+    }
+
     public FakeArrReleases Releases { get; } = new();
+
+    /// <summary>Gets the timing of the preparation worker: quick, so the tests do not wait for the production delays.</summary>
+    public ReleasesPreparationOptions Preparation { get; } = new()
+    {
+        Tick = TimeSpan.FromMilliseconds(100),
+        PollInitial = TimeSpan.FromMilliseconds(50),
+        PollMax = TimeSpan.FromMilliseconds(200),
+        ReleasesRescanGap = TimeSpan.FromMilliseconds(100),
+        ArrTimeout = TimeSpan.FromSeconds(60),
+    };
 
     public bool Configured { get; set; } = true;
 
@@ -87,6 +111,7 @@ public sealed class ReleasesFactory : ArchiveFactory
         builder.ConfigureServices(services =>
         {
             services.AddSingleton<IReleasesConnectionProvider>(new TestConnection(this));
+            services.AddSingleton(Preparation);
             services.AddHttpClient(ReleasesClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Releases);
         });
     }
@@ -102,7 +127,7 @@ public sealed class ReleasesFactory : ArchiveFactory
 }
 
 [Collection("Archive")]
-public sealed class ReleasesEndpointTests : ArchiveTestBase, IClassFixture<ReleasesFactory>
+public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixture<ReleasesFactory>
 {
     private readonly ReleasesFactory _r;
 
@@ -110,6 +135,10 @@ public sealed class ReleasesEndpointTests : ArchiveTestBase, IClassFixture<Relea
         : base(factory, output)
     {
         _r = factory;
+        _r.Releases.LookupFor = null;
+        _r.Releases.Down = false;
+        _r.Configured = true;
+        _f.Disk.FreeBytes = null;
     }
 
     private static string Lookup(int tier, string? walk = null)
@@ -182,13 +211,12 @@ public sealed class ReleasesEndpointTests : ArchiveTestBase, IClassFixture<Relea
     }
 
     [Fact]
-    public async Task Search_OfAnArchivedMovie_StartsAWalkOnTheStsPath()
+    public async Task Search_OfAnArchivedMovie_RestoresItFirst_ThenStartsAWalkOnTheStsPath()
     {
         var (lib, file, id) = await MovieAsync("Upgrade");
         var row = await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
         _r.Releases.Lookup = Lookup(4);
         _r.Releases.Reset();
-        _f.Log.Reset();
         var client = await CamelClientAsync();
 
         using var response = await client.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
@@ -197,11 +225,15 @@ public sealed class ReleasesEndpointTests : ArchiveTestBase, IClassFixture<Relea
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(text);
         Assert.Equal(1, json.RootElement.GetProperty("started").GetInt32());
+        Assert.Equal("restoring", Phase(json.RootElement.GetProperty("item")));
+        await UntilAsync(() => _r.Releases.Requests.Any(r => r.Route == "POST /walks"), "the walk to start");
+        Assert.False(Inventory.IsArchivedItem(id));
+        Assert.True(File.Exists(file));
         var walk = Assert.Single(_r.Releases.Requests, r => r.Route == "POST /walks");
         Assert.Contains(Path.GetFileName(file), walk.Body, StringComparison.Ordinal);
         Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
         Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
-        Assert.Empty(_f.Log.LtsHits);
+        await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) is null, "the pending search to be gone");
     }
 
     [Fact]
