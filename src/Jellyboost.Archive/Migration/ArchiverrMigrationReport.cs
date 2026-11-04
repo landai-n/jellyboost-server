@@ -74,6 +74,12 @@ public sealed class StubLibraryResult
     /// <summary>Gets or sets the number of stub folders found on disk.</summary>
     public int StubFolders { get; set; }
 
+    /// <summary>
+    /// Gets or sets the number of stub folders removed one by one because their title is migrated (or already on STS); in a dry run, the
+    /// number that would be. A library goes as a whole only when every title of it is done.
+    /// </summary>
+    public int TitleStubsRemoved { get; set; }
+
     /// <summary>Gets or sets why it was kept (or would be removed in a dry run).</summary>
     public string? Reason { get; set; }
 }
@@ -129,6 +135,9 @@ public sealed class ArchiverrMigrationReport
 
     /// <summary>Gets or sets the things an administrator has to look at.</summary>
     public List<string> FollowUps { get; set; } = [];
+
+    /// <summary>Gets or sets the number of episodes of earlier runs whose name was taken from release tags and was renamed (in a dry run, would be).</summary>
+    public int EpisodeNamesRepaired { get; set; }
 
     /// <summary>Gets the number of titles migrated (or that would be).</summary>
     public int Migrated => Titles.Count(t => t.Status is TitleStatus.Migrated or TitleStatus.WouldMigrate);

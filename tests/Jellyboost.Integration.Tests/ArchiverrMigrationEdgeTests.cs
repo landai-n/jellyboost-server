@@ -246,10 +246,9 @@ public sealed class ArchiverrMigrationEdgeTests : ArchiveTestBase, IClassFixture
         Assert.Contains(showResult.Warnings, w => w.Contains("Featurettes", StringComparison.Ordinal));
         Assert.Equal(2, showResult.Files);
 
-        // nothing but the stubs' library is configured: the one stub root has no stub of "Fresh", and is kept because of the conflict
+        // nothing but the stubs' library is configured: the conflict is a movie already on STS, its stub is a double, so it no longer holds the library
         var stub = Assert.Single(report.StubLibraries);
-        Assert.False(stub.Removed);
-        Assert.Contains("not migrated", stub.Reason, StringComparison.Ordinal);
+        Assert.True(stub.Removed, stub.Reason);
         Assert.True(Migration.HasMarker());
 
         // a full scan keeps everything and still never reads LTS

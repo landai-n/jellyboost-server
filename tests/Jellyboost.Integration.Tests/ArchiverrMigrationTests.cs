@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Jellyboost.Abstractions;
 using Jellyboost.Archive;
@@ -6,6 +7,7 @@ using Jellyboost.Archive.Migration;
 using Jellyboost.Data;
 using Jellyboost.Data.Entities;
 using Jellyfin.Data.Enums;
+using Jellyfin.Server.Integration.Tests;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -389,6 +391,76 @@ public sealed class ArchiverrMigrationTests : ArchiveTestBase, IClassFixture<Arc
         Assert.False(third.Lts.Performed);
         Assert.Equal(rows, Inventory.All().Select(r => (r.FileId, r.LtsPath, r.StsPath)).OrderBy(r => r.FileId).ToArray());
         Assert.Equal(count, CountItems());
+    }
+
+    [Fact]
+    public async Task Status_WaitFalseStartsInTheBackground_AndTheStatusHoldsTheReport()
+    {
+        var client = await ClientAsync();
+        using (var idle = JsonDocument.Parse(await GetAsync(client, "Jellyboost/Archive/Migration/Archiverr/Status")))
+        {
+            Assert.False(idle.RootElement.GetProperty("Running").GetBoolean());
+        }
+
+        using (var started = await client.PostAsync("Jellyboost/Archive/Migration/Archiverr?dryRun=true&wait=false", null))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            Assert.True(JsonDocument.Parse(await started.Content.ReadAsStringAsync()).RootElement.TryGetProperty("Running", out _));
+        }
+
+        JsonElement status = default;
+        for (var i = 0; i < 100; i++)
+        {
+            status = JsonDocument.Parse(await GetAsync(client, "Jellyboost/Archive/Migration/Archiverr/Status")).RootElement;
+            if (!status.GetProperty("Running").GetBoolean() && status.TryGetProperty("LastReport", out _))
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.False(status.GetProperty("Running").GetBoolean());
+        Assert.False(status.TryGetProperty("LastError", out _)); // null properties are left out
+        var polled = JsonSerializer.Deserialize<ArchiverrMigrationReport>(status.GetProperty("LastReport").GetRawText(), WebJson)!;
+
+        var waited = JsonSerializer.Deserialize<ArchiverrMigrationReport>(await PostBodyAsync(client, "Jellyboost/Archive/Migration/Archiverr?dryRun=true"), WebJson)!;
+        Assert.True(polled.DryRun);
+        Assert.Equal(waited.Ran, polled.Ran);
+        Assert.Equal(waited.NotRunReason, polled.NotRunReason);
+        Assert.Equal(waited.Titles.Select(t => t.Key + t.Status), polled.Titles.Select(t => t.Key + t.Status));
+    }
+
+    [Fact]
+    public async Task Status_RequiresElevation()
+    {
+        var admin = await ClientAsync();
+        var name = "plain" + Guid.NewGuid().ToString("N")[..6];
+        using (var create = await admin.PostAsJsonAsync("Users/New", new { Name = name, Password = "pw-" + name }))
+        {
+            Assert.True(create.IsSuccessStatusCode, await create.Content.ReadAsStringAsync());
+        }
+
+        using var login = new HttpRequestMessage(HttpMethod.Post, "Users/AuthenticateByName");
+        login.Headers.TryAddWithoutValidation(AuthHelper.AuthHeaderName, AuthHelper.DummyAuthHeader);
+        login.Content = JsonContent.Create(new { Username = name, Pw = "pw-" + name });
+        using var loginResponse = await _f.CreateClient().SendAsync(login);
+        var token = (await loginResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString();
+        var user = _f.CreateClient();
+        user.DefaultRequestHeaders.Add(AuthHelper.AuthHeaderName, AuthHelper.DummyAuthHeader + $", Token=\"{token}\"");
+
+        using var status = await user.GetAsync("Jellyboost/Archive/Migration/Archiverr/Status");
+        Assert.Equal(HttpStatusCode.Forbidden, status.StatusCode);
+        using var start = await user.PostAsync("Jellyboost/Archive/Migration/Archiverr?dryRun=true&wait=false", null);
+        Assert.Equal(HttpStatusCode.Forbidden, start.StatusCode);
+    }
+
+    private static async Task<string> PostBodyAsync(HttpClient client, string url)
+    {
+        using var response = await client.PostAsync(url, null);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        return body;
     }
 
     private void Output(ArchiverrMigrationReport r)

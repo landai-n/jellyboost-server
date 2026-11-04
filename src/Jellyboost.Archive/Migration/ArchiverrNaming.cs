@@ -131,7 +131,10 @@ public static partial class ArchiverrNaming
         return m.Success ? new ParsedEpisode(null, int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), null) : null;
     }
 
-    /// <summary>Gets a readable episode title from a file name: what follows the episode marker, if anything.</summary>
+    /// <summary>
+    /// Gets a readable episode title from a file name: what follows the episode marker, once the release noise (resolution, source,
+    /// codecs, audio, language tags, the trailing <c>-GROUP</c>) is taken away. When no title is left it is "Episode N".
+    /// </summary>
     /// <param name="fileName">The file name.</param>
     /// <param name="episode">The episode number used as the fallback ("Episode 3").</param>
     /// <returns>The title.</returns>
@@ -141,16 +144,74 @@ public static partial class ArchiverrNaming
         var m = SxxEyyRegex().Match(name);
         if (m.Success)
         {
+            var title = StripReleaseTags(name[(m.Index + m.Length)..]);
+            if (title.Length > 0)
+            {
+                return title;
+            }
+        }
+
+        return FallbackTitle(episode);
+    }
+
+    /// <summary>
+    /// The title the first versions of the migration derived from a file name (everything after the marker, unless it starts with a
+    /// resolution, codec or source). Kept to recognise the names those runs stored, so they can be repaired.
+    /// </summary>
+    /// <param name="fileName">The file name.</param>
+    /// <param name="episode">The episode number used as the fallback.</param>
+    /// <returns>The title the old rule gave.</returns>
+    public static string LegacyEpisodeTitle(string fileName, int episode)
+    {
+        var name = Path.GetFileNameWithoutExtension(fileName);
+        var m = SxxEyyRegex().Match(name);
+        if (m.Success)
+        {
             var rest = name[(m.Index + m.Length)..].Trim(' ', '.', '_', '-');
             rest = rest.Replace('.', ' ').Replace('_', ' ').Trim();
-            if (rest.Length > 0 && !QualityTagRegex().IsMatch(rest))
+            if (rest.Length > 0 && !LegacyQualityTagRegex().IsMatch(rest))
             {
                 return rest;
             }
         }
 
-        return "Episode " + episode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return FallbackTitle(episode);
     }
+
+    /// <summary>Gets the season folder name the migration creates on STS for episodes that have no season folder on LTS.</summary>
+    /// <param name="index">The season number.</param>
+    /// <returns><c>Season NN</c>.</returns>
+    public static string SeasonFolderName(int index) => "Season " + index.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FallbackTitle(int episode) => "Episode " + episode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string StripReleaseTags(string rest)
+    {
+        rest = rest.Trim(' ', '.', '_', '-');
+        rest = DottedTagRegex().Replace(rest, m => m.Value.Replace(".", string.Empty, StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal));
+        rest = BracketRegex().Replace(rest, m => Tokens(m.Groups[1].Value) is { Count: > 0 } inner && inner.All(IsReleaseTag) ? " " : m.Value);
+        var tokens = Tokens(rest);
+
+        // a clear release tag (resolution, source, codec, MULTi...) ends the title; the ambiguous ones (WEB, FRENCH, VO...) only go at the end
+        var cut = tokens.FindIndex(IsStrongReleaseTag);
+        if (cut >= 0)
+        {
+            tokens.RemoveRange(cut, tokens.Count - cut);
+        }
+
+        while (tokens.Count > 0 && (tokens[^1] == "-" || IsReleaseTag(tokens[^1])))
+        {
+            tokens.RemoveAt(tokens.Count - 1);
+        }
+
+        return string.Join(' ', tokens).Trim(' ', '-');
+    }
+
+    private static List<string> Tokens(string text) => [.. SeparatorRegex().Split(text).Where(t => t.Length > 0)];
+
+    private static bool IsStrongReleaseTag(string token) => StrongTagRegex().IsMatch(token);
+
+    private static bool IsReleaseTag(string token) => StrongTagRegex().IsMatch(token) || WeakTagRegex().IsMatch(token);
 
     [GeneratedRegex(@"^specials?$", RegexOptions.IgnoreCase)]
     private static partial Regex SpecialsRegex();
@@ -171,5 +232,25 @@ public static partial class ArchiverrNaming
     private static partial Regex NumberRegex();
 
     [GeneratedRegex(@"^(?:\d{3,4}p|x26[45]|h\.?26[45]|web|bluray|hdtv)", RegexOptions.IgnoreCase)]
-    private static partial Regex QualityTagRegex();
+    private static partial Regex LegacyQualityTagRegex();
+
+    [GeneratedRegex(@"[\s._]+")]
+    private static partial Regex SeparatorRegex();
+
+    [GeneratedRegex(@"[\[(]([^\])]*)[\])]")]
+    private static partial Regex BracketRegex();
+
+    // tags that contain dots or spaces of their own: H.264, DDP5.1, AAC 2.0
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(?:[Hh]\.26[45]|(?:DDP?|AAC|AC3|EAC3|DTS(?:-HD)?|TrueHD|FLAC|Opus|Atmos)[ ._]?\d\.\d)(?![A-Za-z0-9])", RegexOptions.IgnoreCase)]
+    private static partial Regex DottedTagRegex();
+
+    // resolution, source, codec, audio, hdr, bit depth, language and release flags, each with an optional trailing -GROUP
+    [GeneratedRegex(
+        @"^(?:\d{3,4}[pi]|[48]k|uhd|hdr(?:10(?:\+|plus)?)?|dovi|web-?dl|web-?rip|blu-?ray|bd-?rip|br-?rip|bdremux|remux|hdtv|pdtv|dvd-?rip|hddvd|x26[45]|h26[45]|hevc|avc|xvid|divx|av1|(?:8|10|12)-?bit|(?:ddp|aac|ac3|eac3|dts(?:-?hd)?(?:-?ma)?|truehd|flac|opus|atmos)\d{0,2}|dd\d{2}|multi\d*|multi-?subs?|vff|vfq|vfi|vf2|vostfr|vost|truefrench|subfrench|repack\d*|proper|internal|rerip|readnfo)(?:-[a-z0-9]+)?$",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex StrongTagRegex();
+
+    // words that can also be part of a title: only recognised at the end of the name
+    [GeneratedRegex(@"^(?:web|dv|sdr|hlg|dl|dd|french|english|vo|vf|eng|fra|fre|sub|subs|subbed|dubbed|dual|amzn|nf|dsnp|atvp|hmax|hulu|pcok)(?:-[a-z0-9]+)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex WeakTagRegex();
 }

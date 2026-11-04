@@ -170,12 +170,26 @@ public class WatchHistory
 
     /// <summary>
     /// Adds favourites to the history seeds: one already seeded keeps the larger weight, the others
-    /// are appended, at most <paramref name="perType"/> per type.
+    /// are appended, at most <paramref name="perType"/> per type. A title seeded twice (two library
+    /// items share its TMDB id, e.g. two copies of a movie) is kept once, with the larger weight.
     /// </summary>
     internal static List<Seed> MergeFavorites(List<Seed> history, IEnumerable<Seed> favourites, int perType)
     {
-        var merged = history.ToList();
-        var byKey = merged.ToDictionary(s => s.Key);
+        var merged = new List<Seed>();
+        var byKey = new Dictionary<string, Seed>();
+        foreach (var h in history)
+        {
+            if (byKey.TryGetValue(h.Key, out var first))
+            {
+                first.Weight = Math.Max(first.Weight, h.Weight);
+                first.Favorite |= h.Favorite;
+                continue;
+            }
+
+            merged.Add(h);
+            byKey[h.Key] = h;
+        }
+
         var added = new Dictionary<string, int>();
         foreach (var f in favourites)
         {

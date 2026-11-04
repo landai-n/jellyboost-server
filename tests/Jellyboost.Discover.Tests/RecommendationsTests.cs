@@ -60,6 +60,16 @@ public class RecommendationsTests
     }
 
     [Fact]
+    public void ATitleSeededTwiceIsKeptOnce()
+    {
+        // two library items with the same TMDB id (two copies of a movie, or an old Archiverr stub)
+        var history = new List<Seed> { S(1, "Copy A", 0.2), S(1, "Copy B", 0.7), S(2, "Other", 0.1) };
+        var merged = WatchHistory.MergeFavorites(history, new[] { Fav(1, "Copy A"), Fav(1, "Copy B") }, 12);
+        Assert.Equal(new[] { "movie:1", "movie:2" }, merged.Select(s => s.Key));
+        Assert.Equal(1.5, merged[0].Weight, 3);
+    }
+
+    [Fact]
     public void FavouriteSeedsAreCappedPerType()
     {
         var fav = Enumerable.Range(1, 5).Select(i => S(i, "F" + i, 1.5))

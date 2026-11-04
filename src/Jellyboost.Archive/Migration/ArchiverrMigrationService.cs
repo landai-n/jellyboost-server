@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Jellyboost.Archive.Api;
 using Jellyboost.Data;
 using Jellyboost.Data.Entities;
 using Jellyboost.Abstractions;
@@ -32,6 +33,16 @@ public sealed partial class ArchiverrMigrationService
     public const string MarkerKey = "archiverr-migration";
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    private readonly object _stateLock = new();
+    private bool _running;
+    private bool _runDry;
+    private DateTime? _runStartedAt;
+    private string? _phase;
+    private int? _done;
+    private int? _total;
+    private ArchiverrMigrationReport? _lastReport;
+    private string? _lastError;
 
     private readonly ArchiveInventory _inventory;
     private readonly ArchiveOptions _archiveOptions;
@@ -129,7 +140,105 @@ public sealed partial class ArchiverrMigrationService
     /// <param name="dryRun">True to report without touching LTS or writing anything.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The report.</returns>
-    public async Task<ArchiverrMigrationReport> RunAsync(ArchiverrMigrationOptions? options, bool dryRun, CancellationToken ct)
+    public Task<ArchiverrMigrationReport> RunAsync(ArchiverrMigrationOptions? options, bool dryRun, CancellationToken ct)
+        => RunCoreAsync(options, dryRun, false, ct);
+
+    /// <summary>
+    /// Starts the migration in the background and returns at once; follow it with <see cref="GetStatus"/>. Nothing is queued: when a
+    /// run is already in progress, nothing starts. The run is not tied to any request.
+    /// </summary>
+    /// <param name="options">The options; null for the configured ones.</param>
+    /// <param name="dryRun">True to report without touching LTS or writing anything.</param>
+    /// <returns>True when the run started, false when another one is in progress.</returns>
+    public bool TryStartInBackground(ArchiverrMigrationOptions? options, bool dryRun)
+    {
+        if (!Gate.Wait(0))
+        {
+            return false;
+        }
+
+        BeginState(dryRun);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await RunCoreAsync(options, dryRun, true, CancellationToken.None).ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // nobody awaits a background run: the failure is logged and kept for the status
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                _logger.LogError(ex, "Archiverr migration failed");
+                lock (_stateLock)
+                {
+                    _lastError = ex.Message;
+                }
+            }
+            finally
+            {
+                EndState();
+                Gate.Release();
+            }
+        });
+        return true;
+    }
+
+    /// <summary>Gets the state of the current run (progress) and the report of the last finished one.</summary>
+    /// <returns>The status.</returns>
+    public JellyboostArchiverrMigrationStatus GetStatus()
+    {
+        lock (_stateLock)
+        {
+            return new JellyboostArchiverrMigrationStatus
+            {
+                Running = _running,
+                DryRun = _runDry,
+                StartedAt = _runStartedAt,
+                Phase = _phase,
+                Done = _done,
+                Total = _total,
+                LastReport = _lastReport,
+                LastError = _lastError,
+            };
+        }
+    }
+
+    private void BeginState(bool dryRun)
+    {
+        lock (_stateLock)
+        {
+            _running = true;
+            _runDry = dryRun;
+            _runStartedAt = DateTime.UtcNow;
+            _phase = null;
+            _done = null;
+            _total = null;
+            _lastError = null;
+        }
+    }
+
+    private void EndState()
+    {
+        lock (_stateLock)
+        {
+            _running = false;
+            _phase = null;
+            _done = null;
+            _total = null;
+        }
+    }
+
+    private void SetProgress(string phase, int? done = null, int? total = null)
+    {
+        lock (_stateLock)
+        {
+            _phase = phase;
+            _done = done;
+            _total = total;
+        }
+    }
+
+    private async Task<ArchiverrMigrationReport> RunCoreAsync(ArchiverrMigrationOptions? options, bool dryRun, bool gateHeld, CancellationToken ct)
     {
         options ??= ConfiguredOptions();
         var report = new ArchiverrMigrationReport { DryRun = dryRun, StartedAt = DateTime.UtcNow };
@@ -151,7 +260,12 @@ public sealed partial class ArchiverrMigrationService
             return Finish(report);
         }
 
-        await Gate.WaitAsync(ct).ConfigureAwait(false);
+        if (!gateHeld)
+        {
+            await Gate.WaitAsync(ct).ConfigureAwait(false);
+            BeginState(dryRun);
+        }
+
         try
         {
             await _database.EnsureMigratedAsync(ct).ConfigureAwait(false);
@@ -162,13 +276,18 @@ public sealed partial class ArchiverrMigrationService
             {
                 WriteMarker(report);
             }
+
+            // the report is published before the run counts as finished, so a poller never sees Running=false with the old report
+            return Finish(report);
         }
         finally
         {
-            Gate.Release();
+            if (!gateHeld)
+            {
+                EndState();
+                Gate.Release();
+            }
         }
-
-        return Finish(report);
     }
 
     private static string Describe(ArchiverrMigrationReport r)
@@ -177,6 +296,11 @@ public sealed partial class ArchiverrMigrationService
     private ArchiverrMigrationReport Finish(ArchiverrMigrationReport report)
     {
         report.FinishedAt = DateTime.UtcNow;
+        lock (_stateLock)
+        {
+            _lastReport = report;
+        }
+
         if (!report.Ran)
         {
             _logger.LogInformation("Archiverr migration did not run: {Reason}", report.NotRunReason);
@@ -254,6 +378,9 @@ public sealed partial class ArchiverrMigrationService
 
         public Dictionary<string, TitleResult> Results { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>Gets or sets a value indicating whether the stub may go although not every row is done (the title is on STS already).</summary>
+        public bool StubReleased { get; set; }
+
         public bool IsLoose => Kind == ArchiverrKind.Movie && ArchiverrNaming.IsVideoFile(Name);
 
         public string StubName => ArchiverrNaming.StubName(Name);
@@ -292,6 +419,7 @@ public sealed partial class ArchiverrMigrationService
 
         public async Task ExecuteAsync(CancellationToken ct)
         {
+            _s.SetProgress("reading");
             _data = ArchiverrDatabase.Read(_o.DatabasePath);
             Log.LogInformation(
                 "Archiverr migration ({Mode}): {Index} archive index row(s), {Archived} archived item(s), {Meta} metadata row(s) in {Path}",
@@ -308,6 +436,7 @@ public sealed partial class ArchiverrMigrationService
                 Preflight(t);
             }
 
+            await RepairEpisodeNamesAsync(titles, ct).ConfigureAwait(false);
             if (_dry)
             {
                 DryRunReport(titles);
@@ -319,15 +448,18 @@ public sealed partial class ArchiverrMigrationService
                 .Where(t => t.Results.Count > 0 && t.Results.Values.All(x => x.Status is not (TitleStatus.Failed or TitleStatus.Skipped)) && t.Results.Values.Any(x => x.Status != TitleStatus.AlreadyMigrated))
                 .ToList();
 
+            _s.SetProgress("listing");
             var lister = new ArchiverrLtsLister(_s._inventory.LtsPrefix.TrimEnd(Path.DirectorySeparatorChar), _data, Log);
             var listing = toList.Count == 0
                 ? new Dictionary<string, LtsTitleListing>()
                 : lister.List(toList.Select(t => (t.Category, t.Name)), _r.Lts);
 
             var seriesGroups = new List<SeriesWork>();
+            var titleNo = 0;
             foreach (var t in toList)
             {
                 ct.ThrowIfCancellationRequested();
+                _s.SetProgress("migrating", titleNo++, toList.Count);
                 try
                 {
                     var l = listing[t.Key];
@@ -353,8 +485,10 @@ public sealed partial class ArchiverrMigrationService
                 }
             }
 
+            _s.SetProgress("migrating", toList.Count, toList.Count);
             await MigrateSeriesAsync(seriesGroups, ct).ConfigureAwait(false);
             await ProbeAllAsync(ct).ConfigureAwait(false);
+            _s.SetProgress("cleaning");
             await RemoveStubsAsync(titles, ct).ConfigureAwait(false);
             CollectFollowUps(titles);
         }
@@ -573,8 +707,10 @@ public sealed partial class ArchiverrMigrationService
             foreach (var kv in _w.StubRoots)
             {
                 var res = StubResult(kv.Key, kv.Value);
-                var blocking = titles.Count(t => t.Category.Equals(kv.Key, StringComparison.OrdinalIgnoreCase) && t.Results.Values.Any(x => !x.IsDone));
-                res.Reason = blocking == 0 ? "would be removed after the migration" : $"would be kept: {blocking} title(s) cannot be migrated";
+                var blocking = titles.Count(t => t.Category.Equals(kv.Key, StringComparison.OrdinalIgnoreCase) && !StubGoes(t) && t.Results.Values.Any(x => !x.IsDone));
+                RemoveTitleStubs(titles.Where(t => t.Category.Equals(kv.Key, StringComparison.OrdinalIgnoreCase)).ToList(), kv.Value, res);
+                res.Reason = (blocking == 0 ? "would be removed after the migration" : $"would be kept: {blocking} title(s) cannot be migrated")
+                    + (res.TitleStubsRemoved == 0 ? string.Empty : $"; the stubs of {res.TitleStubsRemoved} title(s) would be removed one by one");
                 _r.StubLibraries.Add(res);
             }
 
@@ -771,6 +907,12 @@ public sealed partial class ArchiverrMigrationService
                 if (File.Exists(existing.Path) && !_s._inventory.IsArchivedPath(existing.Path))
                 {
                     Skip(t, "the movie is on STS as well (" + existing.Path + "); two copies, left alone for an administrator to decide");
+                    t.StubReleased = true; // the movie is in the library: the stub is a double; what it knew of watched state goes to the live item first
+                    if (FindStubItem(t) is { } stubOfLive && CopyUserData(stubOfLive, existing, ct) is > 0 and var n)
+                    {
+                        res.Warnings.Add($"user data of {n} user(s) copied from the stub");
+                    }
+
                     return;
                 }
 
@@ -782,6 +924,7 @@ public sealed partial class ArchiverrMigrationService
             else if (File.Exists(stsFile))
             {
                 Skip(t, "a file is on STS at " + stsFile + " but not in the library; two copies, left alone");
+                t.StubReleased = true;
                 return;
             }
 
@@ -865,7 +1008,7 @@ public sealed partial class ArchiverrMigrationService
 
             if (created && _o.RefreshMetadata)
             {
-                await RefreshAsync(movie, res, ct).ConfigureAwait(false);
+                await RefreshAsync(movie, res, replaceMetadata: false, ct).ConfigureAwait(false);
             }
         }
 
@@ -984,7 +1127,7 @@ public sealed partial class ArchiverrMigrationService
             await Task.CompletedTask.ConfigureAwait(false);
         }
 
-        private async Task RefreshAsync(BaseItem item, TitleResult res, CancellationToken ct)
+        private async Task RefreshAsync(BaseItem item, TitleResult res, bool replaceMetadata, CancellationToken ct)
         {
             try
             {
@@ -992,7 +1135,7 @@ public sealed partial class ArchiverrMigrationService
                 {
                     MetadataRefreshMode = MetadataRefreshMode.FullRefresh,
                     ImageRefreshMode = MetadataRefreshMode.FullRefresh,
-                    ReplaceAllMetadata = false,
+                    ReplaceAllMetadata = replaceMetadata,
                     ReplaceAllImages = false,
                 };
                 await item.RefreshMetadata(options, ct).ConfigureAwait(false);
@@ -1025,6 +1168,7 @@ public sealed partial class ArchiverrMigrationService
                 foreach (var (item, res) in _probe)
                 {
                     ct.ThrowIfCancellationRequested();
+                    _s.SetProgress("probing", n, _probe.Count);
                     n++;
                     try
                     {
@@ -1113,19 +1257,24 @@ public sealed partial class ArchiverrMigrationService
         private static DateTime? ParseDate(string? s)
             => DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
 
-        private void EnsureMarker(string dir, bool always)
+        /// <summary>Writes the Jellyboost marker into a folder (and creates the folder).</summary>
+        /// <returns>The path of the marker when it was written now, else null.</returns>
+        private string? EnsureMarker(string dir, bool always)
         {
             Directory.CreateDirectory(dir);
             var marker = Path.Combine(dir, ArchiveService.MarkerFileName);
             if (File.Exists(marker))
             {
-                return;
+                return null;
             }
 
             if (always || !Directory.EnumerateFileSystemEntries(dir).Any())
             {
                 File.WriteAllText(marker, string.Empty);
+                return marker;
             }
+
+            return null;
         }
     }
 }
