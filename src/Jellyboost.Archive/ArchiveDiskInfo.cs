@@ -77,3 +77,38 @@ public sealed class SystemArchiveDiskInfo : IArchiveDiskInfo
         return string.IsNullOrEmpty(p) ? path : p;
     }
 }
+
+/// <summary>Recognizes the "disk full" I/O error.</summary>
+public static class ArchiveDiskFull
+{
+    private const int EnoSpc = 28; // Linux, macOS, BSD
+    private const int ErrorHandleDiskFull = 0x27; // Windows, in the low word of the HRESULT
+    private const int ErrorDiskFull = 0x70;
+
+    /// <summary>Gets a value indicating whether an exception (or one it wraps) means the disk has no room left.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <returns>True for ENOSPC on Unix, ERROR_DISK_FULL or ERROR_HANDLE_DISK_FULL on Windows.</returns>
+    public static bool IsDiskFull(Exception? exception)
+    {
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is IOException)
+            {
+                var code = e.HResult;
+                if (OperatingSystem.IsWindows())
+                {
+                    if ((code & 0xFFFF) is ErrorDiskFull or ErrorHandleDiskFull)
+                    {
+                        return true;
+                    }
+                }
+                else if (code == EnoSpc)
+                {
+                    return true; // .NET puts the raw errno in HResult on Unix
+                }
+            }
+        }
+
+        return false;
+    }
+}

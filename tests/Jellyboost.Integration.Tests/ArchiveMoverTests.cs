@@ -328,6 +328,90 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         Assert.False(File.Exists(row.LtsPath));
     }
 
+    // ---------------------------------------------------------------- 8b. LTS full
+
+    [Fact]
+    public async Task LtsFull_ArchiveWaitsForSpace_StatusSaysSo_AndItCompletesOnceThereIsRoom()
+    {
+        var (movie, path, bytes) = await MakeMovieAsync("mv-ltsfull", "Lts Full (2020)", 90_000);
+        var client = await ClientAsync();
+        _f.Disk.Prefix = _f.Lts;
+        _f.Disk.FreeBytes = 1000;
+        _f.Log.Reset();
+
+        var job = (await Planner.EnqueueAsync(movie, ArchiveJob.KindArchive, ArchiveJob.OriginManual, null, null, CancellationToken.None)).Single().Job!;
+        await WaitUntilAsync(async () => (await Store.GetAsync(job.Id))!.DeferReason == ArchiveJob.DeferLtsSpace, "the archive to be deferred for space");
+        var waiting = (await Store.GetAsync(job.Id))!;
+        Assert.Equal(ArchiveJob.Queued, waiting.State);
+        Assert.Equal(0, waiting.Attempts);
+        Assert.Equal(bytes.Length, waiting.BytesTotal);
+        Assert.True(waiting.NextAttemptAt > DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal(StorageTier.Sts, Inventory.GetByItem(movie.Id)?.Tier ?? StorageTier.Sts);
+        Assert.True(File.Exists(path));
+        Assert.True(_f.Log.LtsHits.Count == 0, "LTS hits while waiting for space:\n" + string.Join("\n", _f.Log.LtsHits.Distinct()));
+
+        var status = await GetJsonAsync(client, "Jellyboost/Archive/Status");
+        Assert.True(status.GetProperty("LtsFull").GetBoolean());
+        var ws = status.GetProperty("WaitingForSpace");
+        Assert.Equal(1, ws.GetProperty("Jobs").GetInt32());
+        Assert.Equal(bytes.Length, ws.GetProperty("BytesNeeded").GetInt64());
+        Assert.Equal(1000, ws.GetProperty("FreeBytes").GetInt64());
+        var listed = (await GetJsonAsync(client, "Jellyboost/Archive/Jobs?state=queued")).GetProperty("Items").EnumerateArray().Single(j => job.Id.Equals(j.GetProperty("Id").AsGuid()));
+        Assert.Equal("lts-space", listed.GetProperty("DeferReason").GetString());
+
+        _f.Disk.FreeBytes = null;
+        await Store.UpdateAsync(job.Id, j => j.NextAttemptAt = null);
+        await WaitJobAsync(job.Id, ArchiveJob.Done);
+        Assert.Null((await Store.GetAsync(job.Id))!.DeferReason);
+        var after = await GetJsonAsync(client, "Jellyboost/Archive/Status");
+        Assert.False(after.GetProperty("LtsFull").GetBoolean());
+        Assert.False(after.TryGetProperty("WaitingForSpace", out var gone) && gone.ValueKind != JsonValueKind.Null);
+        Assert.Equal(Sha(bytes), Sha(await File.ReadAllBytesAsync(Inventory.GetByItem(movie.Id)!.LtsPath)));
+    }
+
+    [Fact]
+    public async Task DiskFullDuringTheCopy_IsADeferral_NotAFailure_AndThePartialIsRemoved()
+    {
+        var (movie, path, bytes) = await MakeMovieAsync("mv-enospc", "Enospc (2020)", 90_000);
+        var fail = true;
+        string? part = null;
+        Mover.PausePoint = (p, _) =>
+        {
+            if (p.Name == MoverPoints.ArchiveCopying && fail)
+            {
+                part = Inventory.GetByFile(p.FileId)!.LtsPath + ArchiveMover.PartSuffix;
+                throw new IOException("No space left on device", 28); // errno ENOSPC, as .NET reports it on Linux
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var job = (await Planner.EnqueueAsync(movie, ArchiveJob.KindArchive, ArchiveJob.OriginManual, null, null, CancellationToken.None)).Single().Job!;
+        await WaitUntilAsync(async () => (await Store.GetAsync(job.Id))!.DeferReason == ArchiveJob.DeferLtsSpace, "the archive to be deferred after the disk filled");
+        var waiting = (await Store.GetAsync(job.Id))!;
+        Assert.Equal(ArchiveJob.Queued, waiting.State);
+        Assert.Equal(0, waiting.Attempts); // not counted toward MaxAttempts
+        Assert.True(waiting.NextAttemptAt > DateTime.UtcNow.AddMinutes(1));
+        Assert.NotNull(part);
+        Assert.False(File.Exists(part));
+        Assert.True(File.Exists(path));
+        Assert.Equal(StorageTier.Sts, Inventory.GetByItem(movie.Id)!.Tier);
+
+        fail = false;
+        await Store.UpdateAsync(job.Id, j => j.NextAttemptAt = null);
+        await WaitJobAsync(job.Id, ArchiveJob.Done);
+        Assert.Equal(Sha(bytes), Sha(await File.ReadAllBytesAsync(Inventory.GetByItem(movie.Id)!.LtsPath)));
+    }
+
+    [Fact]
+    public void DiskFull_IsRecognizedByErrno_AndThroughWrappers()
+    {
+        Assert.True(ArchiveDiskFull.IsDiskFull(new IOException("full", 28)));
+        Assert.True(ArchiveDiskFull.IsDiskFull(new InvalidOperationException("x", new IOException("full", 28))));
+        Assert.False(ArchiveDiskFull.IsDiskFull(new IOException("other", 5)));
+        Assert.False(ArchiveDiskFull.IsDiskFull(new InvalidOperationException("x")));
+    }
+
     // ---------------------------------------------------------------- 9. verify failure
 
     [Fact]

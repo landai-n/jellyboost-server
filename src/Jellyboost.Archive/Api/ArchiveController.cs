@@ -25,6 +25,7 @@ public class ArchiveController : ControllerBase
     private readonly ArchiveMover _mover;
     private readonly FileReaderRegistry _readers;
     private readonly IArchiveDiskInfo _disk;
+    private readonly ArchiveOptions _options;
     private readonly ILibraryManager _libraryManager;
     private readonly ArchivePolicy _policy;
     private readonly ArchiveReconciler _reconciler;
@@ -41,6 +42,7 @@ public class ArchiveController : ControllerBase
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="policy">The automatic archiving policy.</param>
     /// <param name="reconciler">The inventory reconciler.</param>
+    /// <param name="options">The archive options.</param>
     public ArchiveController(
         ArchiveInventory inventory,
         ArchiveJobStore store,
@@ -50,8 +52,10 @@ public class ArchiveController : ControllerBase
         IArchiveDiskInfo disk,
         ILibraryManager libraryManager,
         ArchivePolicy policy,
-        ArchiveReconciler reconciler)
+        ArchiveReconciler reconciler,
+        ArchiveOptions options)
     {
+        _options = options;
         _inventory = inventory;
         _store = store;
         _planner = planner;
@@ -117,8 +121,27 @@ public class ArchiveController : ControllerBase
         status.LtsAwake = _mover.IsLtsAwake();
         status.PendingLtsDeletes = (await _inventory.GetPendingLtsDeletesAsync(HttpContext.RequestAborted).ConfigureAwait(false)).Count;
         status.ActiveReaders = _readers.Total;
+        await FillWaitingForSpaceAsync(status).ConfigureAwait(false);
         status.Warnings = _reconciler.Warnings.Select(w => new JellyboostArchiveWarning { Kind = w.Kind, FileId = w.FileId, Path = w.Path, Message = w.Message, At = w.At }).ToArray();
         return status;
+    }
+
+    private async Task FillWaitingForSpaceAsync(JellyboostArchiveStatus status)
+    {
+        var waiting = (await _store.ActiveAsync(HttpContext.RequestAborted).ConfigureAwait(false))
+            .Where(j => j.State == ArchiveJob.Queued && j.Kind == ArchiveJob.KindArchive && j.DeferReason == ArchiveJob.DeferLtsSpace)
+            .ToList();
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        // statfs of the archive volume, which wakes nothing
+        var free = status.Lts?.FreeBytes ?? long.MaxValue;
+        long? usable = free == long.MaxValue ? null : Math.Max(0, free - _options.LtsFreeSpaceMarginBytes);
+        var needed = waiting.Sum(j => j.BytesTotal);
+        status.WaitingForSpace = new JellyboostArchiveWaitingForSpace { Jobs = waiting.Count, BytesNeeded = needed, FreeBytes = usable };
+        status.LtsFull = usable is { } u && u < needed;
     }
 
     /// <summary>Gets the archive jobs, newest first.</summary>
@@ -325,6 +348,7 @@ public class ArchiveController : ControllerBase
         BytesTotal = j.BytesTotal,
         Attempts = j.Attempts,
         LastError = j.LastError,
+        DeferReason = j.DeferReason,
         Conflict = j.Conflict,
         Resolution = j.Resolution,
         CreatedAt = j.CreatedAt,

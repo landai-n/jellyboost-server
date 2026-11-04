@@ -466,6 +466,60 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
     }
 
     [Fact]
+    public async Task LtsBudget_QueuesOnlyWhatFits_OldestFirst_AndListsTheRestAsLtsFull_WithoutTouchingLts()
+    {
+        var movies = await MakeMoviesAsync("pol-mv-ltsbudget", [("Old Big (2001)", 400_000), ("Mid (2002)", 300_000), ("Young (2003)", 200_000)]);
+        await AgeAsync(movies[0], 400);
+        await AgeAsync(movies[1], 300);
+        await AgeAsync(movies[2], 200);
+        _f.Disk.Prefix = _f.Lts;
+        _f.Log.Reset();
+
+        // room for the oldest and the youngest only (the middle one no longer fits after the oldest; the smaller one still does)
+        _f.Disk.FreeBytes = 650_000;
+        var e = await Policy.PreviewAsync(CancellationToken.None);
+        Assert.Equal(new[] { movies[0].Item.Id, movies[2].Item.Id }, e.Candidates.Select(c => c.ItemId).Where(i => movies.Any(m => m.Item.Id.Equals(i))));
+        var full = Excluded(e, movies[1]);
+        Assert.Equal("lts-full", full.Reason);
+        Assert.Equal($"{full.Bytes}/250000", full.Detail);
+
+        Assert.True(_f.Log.LtsHits.Count == 0, "LTS hits while selecting:\n" + string.Join("\n", _f.Log.LtsHits.Distinct()));
+
+        // a run queues the same, and nothing else
+        SetPolicy(c => c.PolicyEnabled = true);
+        _f.Disk.FreeBytes = 450_000;
+        using var hold = new HoldMover(Mover);
+        var run = await Policy.RunAsync(CancellationToken.None);
+        Assert.Equal(new[] { movies[0].Item.Id }, run.Evaluation.Candidates.Select(c => c.ItemId).Where(i => movies.Any(m => m.Item.Id.Equals(i))));
+        Assert.Equal(1, run.JobsQueued);
+    }
+
+    [Fact]
+    public async Task LtsBudget_CountsJobsAlreadyQueued_AndUnknownFreeSpaceQueuesNothing()
+    {
+        var movies = await MakeMoviesAsync("pol-mv-ltsunknown", [("First (2001)", 300_000), ("Second (2002)", 300_000)]);
+        await AgeAsync(movies[0], 400);
+        await AgeAsync(movies[1], 300);
+        _f.Disk.Prefix = _f.Lts;
+
+        // a manual job for the first movie (held back by a mover that cannot start) uses up the room
+        _f.Disk.FreeBytes = 400_000;
+        using (new HoldMover(Mover))
+        {
+            await Planner.EnqueueAsync(movies[0].Item, ArchiveJob.KindArchive, ArchiveJob.OriginManual, null, null, CancellationToken.None);
+            var e = await Policy.PreviewAsync(CancellationToken.None);
+            Assert.Equal("job-active", Excluded(e, movies[0]).Reason);
+            Assert.Equal("lts-full", Excluded(e, movies[1]).Reason);
+            await Store.CancelWhereAsync(_ => true, "test cleanup");
+        }
+
+        _f.Disk.FreeBytes = long.MaxValue; // the volume cannot be read
+        var unknown = await Policy.PreviewAsync(CancellationToken.None);
+        Assert.DoesNotContain(unknown.Candidates, c => movies.Any(m => m.Item.Id.Equals(c.ItemId)));
+        Assert.Equal("lts-space-unknown", Excluded(unknown, movies[1]).Reason);
+    }
+
+    [Fact]
     public async Task Run_IsOffByDefault_ThenQueuesExactlyThePreview_AtPolicyOrigin_WithoutDuplicates()
     {
         var movies = await MakeMoviesAsync("pol-mv-run", ["Run One (2001)", "Run Two (2002)", "Run Fresh (2003)"]);
