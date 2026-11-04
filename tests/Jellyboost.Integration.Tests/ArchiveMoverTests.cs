@@ -488,6 +488,8 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         var snapshotsAtArchive = _f.Arr.Calls.Count(c => c == "snapshot");
         _f.Arr.Down = false;
         await WaitUntilAsync(() => _f.Arr.Calls.Count(c => c == "unmonitor") == 1, "the unmonitor retry");
+        // the call is recorded before the inventory saves it: wait for the saved snapshot too
+        await WaitUntilAsync(() => ArrSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!.Unmonitored, "the unmonitored snapshot to be saved");
         var snap = ArrSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!;
         Assert.True(snap.Captured);
         Assert.True(snap.Unmonitored);
