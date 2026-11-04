@@ -73,6 +73,18 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets the cached original languages of titles, as the arrs say them.</summary>
     public DbSet<ReleasesTitleLanguage> ReleasesTitleLanguages => Set<ReleasesTitleLanguage>();
 
+    /// <summary>Gets the languages of each person: metadata language and the languages they understand (no row: neither set).</summary>
+    public DbSet<UserLanguage> UserLanguages => Set<UserLanguage>();
+
+    /// <summary>Gets the translated titles, overviews and taglines from TMDB, per item and wanted language.</summary>
+    public DbSet<ItemTranslation> ItemTranslations => Set<ItemTranslation>();
+
+    /// <summary>Gets the names of TMDB genres per language (the wanted languages and the library languages).</summary>
+    public DbSet<GenreTranslation> GenreTranslations => Set<GenreTranslation>();
+
+    /// <summary>Gets the images of items in other languages than their library's (<see cref="ItemLanguageImage"/>).</summary>
+    public DbSet<ItemLanguageImage> ItemLanguageImages => Set<ItemLanguageImage>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

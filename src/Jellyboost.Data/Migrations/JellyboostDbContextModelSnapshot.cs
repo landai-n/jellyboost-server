@@ -258,6 +258,29 @@ namespace Jellyboost.Data.Migrations
                     b.ToTable("DiscoverTop10Entries", (string)null);
                 });
 
+            modelBuilder.Entity("Jellyboost.Data.Entities.GenreTranslation", b =>
+                {
+                    b.Property<string>("MediaType")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TmdbId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Language")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FetchedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("MediaType", "TmdbId", "Language");
+
+                    b.ToTable("GenreTranslations", (string)null);
+                });
+
             modelBuilder.Entity("Jellyboost.Data.Entities.ImportMarker", b =>
                 {
                     b.Property<string>("Key")
@@ -273,6 +296,82 @@ namespace Jellyboost.Data.Migrations
                     b.HasKey("Key");
 
                     b.ToTable("ImportMarkers", (string)null);
+                });
+
+            modelBuilder.Entity("Jellyboost.Data.Entities.ItemLanguageImage", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Language")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ImageType")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BlurHash")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DownloadedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FetchedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Path")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourcePath")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tag")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ItemId", "Language", "ImageType");
+
+                    b.ToTable("ItemLanguageImages", (string)null);
+                });
+
+            modelBuilder.Entity("Jellyboost.Data.Entities.ItemTranslation", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Language")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CleanName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FetchedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Overview")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SortName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tagline")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Variant")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ItemId", "Language");
+
+                    b.HasIndex("Language", "CleanName");
+
+                    b.ToTable("ItemTranslations", (string)null);
                 });
 
             modelBuilder.Entity("Jellyboost.Data.Entities.LtsDeleteRequest", b =>
@@ -521,6 +620,26 @@ namespace Jellyboost.Data.Migrations
                     b.HasIndex("StsPath");
 
                     b.ToTable("StorageTier", (string)null);
+                });
+
+            modelBuilder.Entity("Jellyboost.Data.Entities.UserLanguage", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MetadataLanguage")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UnderstoodLanguages")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserLanguages", (string)null);
                 });
 #pragma warning restore 612, 618
         }
