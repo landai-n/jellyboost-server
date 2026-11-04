@@ -232,13 +232,29 @@ public sealed class TestDiskInfo : IArchiveDiskInfo
     /// <summary>Gets or sets the path prefix the override applies to.</summary>
     public string? Prefix { get; set; }
 
-    public long GetFreeBytes(string path)
-        => FreeBytes is { } f && Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? f : _real.GetFreeBytes(path);
+    /// <summary>Gets the volumes whose numbers are simulated: a path under <c>Prefix</c> is on that volume, with that size and free space.</summary>
+    public List<(string Prefix, long Total, long Free)> Volumes { get; } = new();
 
-    public long GetTotalBytes(string path) => _real.GetTotalBytes(path);
+    public long GetFreeBytes(string path)
+        => Volume(path) is { } v ? v.Free : FreeBytes is { } f && Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? f : _real.GetFreeBytes(path);
+
+    public long GetTotalBytes(string path) => Volume(path) is { } v ? v.Total : _real.GetTotalBytes(path);
 
     public string GetVolumeId(string path)
-        => Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? Prefix : _real.GetVolumeId(path);
+        => Volume(path) is { } v ? v.Prefix : Prefix is not null && path.StartsWith(Prefix, StringComparison.Ordinal) ? Prefix : _real.GetVolumeId(path);
+
+    private (string Prefix, long Total, long Free)? Volume(string path)
+    {
+        foreach (var v in Volumes.OrderByDescending(v => v.Prefix.Length))
+        {
+            if (path.StartsWith(v.Prefix, StringComparison.Ordinal))
+            {
+                return v;
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>A scriptable stand-in for the Sonarr/Radarr client: records calls, can be switched "down".</summary>

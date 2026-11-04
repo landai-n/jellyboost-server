@@ -121,7 +121,7 @@ public sealed class PruneService : IDisposable
     /// <param name="pruneAt">The date (UTC).</param>
     /// <param name="now">The current time (UTC).</param>
     /// <returns>The days.</returns>
-    public static int DaysLeft(DateTime pruneAt, DateTime now) => Math.Max(0, (int)Math.Ceiling((pruneAt - now).TotalDays));
+    public static int DaysLeft(DateTime pruneAt, DateTime now) => Math.Max(0, (int)Math.Ceiling((pruneAt - now - TimeSpan.FromMinutes(1)).TotalDays)); // a minute of slack: a fresh 7-day notice reads 7
 
     /// <summary>Gets a value indicating whether a user may keep titles: administrators and the people who may request in Discover.</summary>
     /// <param name="userId">The user.</param>
@@ -144,7 +144,7 @@ public sealed class PruneService : IDisposable
         }
 
         return (await _notices.PendingAsync(ct).ConfigureAwait(false))
-            .Where(n => _libraryManager.GetItemById(n.ItemId) is { } item && item.IsVisible(user))
+            .Where(n => _libraryManager.GetItemById(n.ItemId) is { } item && item.IsVisibleStandalone(user))
             .ToArray();
     }
 

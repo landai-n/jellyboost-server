@@ -1,0 +1,952 @@
+#pragma warning disable RS0030 // Guid equality reads best in assertions on ids
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Jellyboost.Abstractions;
+using Jellyboost.Archive;
+using Jellyboost.Data;
+using Jellyboost.Data.Entities;
+using Jellyboost.Discover.Configuration;
+using Jellyboost.Prune;
+using Jellyboost.Prune.Configuration;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Server.Integration.Tests;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Jellyboost.Integration.Tests;
+
+/// <summary>The archive server with a scriptable watchlist standing in for Discover requests.</summary>
+public sealed class PruneFactory : ArchiveFactory
+{
+    public FakeWatchlist Watchlist { get; } = new();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureServices(services => services.AddSingleton<IArchiveWatchlistSource>(Watchlist));
+    }
+}
+
+/// <summary>
+/// Phase 6: automatic pruning ("Leaving Jellyboost soon"). Volumes are simulated (2 x 1 MB, STS and LTS), titles are about 50 KB,
+/// so the thresholds can be crossed exactly. Every test builds its own library and puts its items back to "added now" afterwards.
+/// </summary>
+[Collection("Archive")]
+public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, IAsyncLifetime
+{
+    private const long VolumeBytes = 1_000_000;
+    private readonly PruneFactory _pf;
+    private readonly List<Guid> _aged = new();
+    private readonly List<string> _libraries = new();
+
+    public PruneTests(PruneFactory factory, ITestOutputHelper output)
+        : base(factory, output)
+    {
+        _pf = factory;
+    }
+
+    private PruneService Prune => _f.Services.GetRequiredService<PruneService>();
+
+    private PruneNoticeStore Notices => _f.Services.GetRequiredService<PruneNoticeStore>();
+
+    private ArchiveMover Mover => _f.Services.GetRequiredService<ArchiveMover>();
+
+    private IUserManager Users => _f.Services.GetRequiredService<IUserManager>();
+
+    private IUserDataManager UserData => _f.Services.GetRequiredService<IUserDataManager>();
+
+    private User Admin => Users.GetUsers().First(u => u.HasPermission(PermissionKind.IsAdministrator));
+
+    public async Task InitializeAsync()
+    {
+        await ClientAsync();
+        await ClearNoticesAsync();
+        SetConfig(_ => { });
+    }
+
+    public async Task DisposeAsync()
+    {
+        Mover.DeferredDeletesPaused = false;
+        foreach (var id in _aged)
+        {
+            if (Library.GetItemById(id) is { } item)
+            {
+                item.DateCreated = DateTime.UtcNow;
+                await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None);
+            }
+        }
+
+        // a library emptied by pruning would look unmounted to the next test
+        foreach (var name in _libraries)
+        {
+            try
+            {
+                await Library.RemoveVirtualFolder(name, false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _out.WriteLine("Could not remove library " + name + ": " + ex.Message);
+            }
+        }
+
+        _pf.Watchlist.Entries.Clear();
+        _f.Disk.Volumes.Clear();
+        _f.Arr.Reset();
+        await ClearNoticesAsync();
+        SetConfig(_ => { });
+    }
+
+    // ---------------------------------------------------------------- thresholds and hysteresis
+
+    [Fact]
+    public async Task Thresholds_NothingAboveTheLowMark_TitlesBelowIt()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-thresholds", ["A (2001)", "B (2002)", "C (2003)", "D (2004)", "E (2005)", "F (2006)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c => c.Enabled = true);
+
+        SetSpace(freePercent: 11);
+        var calm = await Prune.RunAsync(false, CancellationToken.None);
+        Assert.True(calm.Ran);
+        Assert.Equal(0, calm.Announced);
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.False(preview.Plan.Active);
+        Assert.Empty(preview.Plan.WouldAnnounce);
+        Assert.NotEmpty(preview.NextInLine); // the dashboard still shows who is next
+
+        SetSpace(freePercent: 9);
+        var preview2 = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.True(preview2.Plan.Active);
+        Assert.True(preview2.Plan.WouldAnnounce.Sum(u => u.Bytes) >= 0.06 * 2 * VolumeBytes, "enough to go from 9% back to 15%");
+        Assert.Empty(await Notices.PendingAsync(CancellationToken.None)); // the preview changes nothing
+
+        var run = await Prune.RunAsync(false, CancellationToken.None);
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal(run.Announced, pending.Count);
+        Assert.Equal(preview2.Plan.WouldAnnounce.Select(u => u.ItemId), pending.OrderBy(n => preview2.Plan.WouldAnnounce.ToList().FindIndex(u => u.ItemId == n.ItemId)).Select(n => n.ItemId));
+        Assert.All(pending, n => Assert.True((n.PruneAt - n.AnnouncedAt).TotalDays is > 6.99 and < 7.01));
+    }
+
+    [Fact]
+    public async Task Disabled_ByDefault_DoesNothing()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-off", ["Off (2001)"]);
+        await AgeAllAsync(movies, 300);
+        SetSpace(freePercent: 1);
+
+        var run = await Prune.RunAsync(false, CancellationToken.None);
+
+        Assert.False(run.Ran);
+        Assert.Empty(await Notices.PendingAsync(CancellationToken.None));
+        Assert.True((await Prune.PreviewAsync(CancellationToken.None)).Plan.Active, "the preview works while it is off");
+    }
+
+    [Fact]
+    public async Task Hysteresis_AnnouncedBytesCountAsFreed_NoStartBetweenTheMarks_RecoveryWithdraws()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-hyst", ["H1 (2001)", "H2 (2002)", "H3 (2003)", "H4 (2004)", "H5 (2005)", "H6 (2006)", "H7 (2007)", "H8 (2008)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c => c.Enabled = true);
+
+        // between the marks and nothing announced: pruning does not start
+        SetSpace(freePercent: 12);
+        Assert.Equal(0, (await Prune.RunAsync(false, CancellationToken.None)).Announced);
+
+        // under the low mark: enough titles for the target, once
+        SetSpace(freePercent: 8);
+        var first = await Prune.RunAsync(false, CancellationToken.None);
+        Assert.True(first.Announced > 0);
+        var count = (await Notices.PendingAsync(CancellationToken.None)).Count;
+        var again = await Prune.RunAsync(false, CancellationToken.None);
+        Assert.Equal(0, again.Announced); // a second pass does not pile on
+
+        // announced and still between the marks: the episode goes on, but what is announced already covers it
+        SetSpace(freePercent: 12);
+        Assert.Equal(0, (await Prune.RunAsync(false, CancellationToken.None)).Announced);
+        Assert.Equal(count, (await Notices.PendingAsync(CancellationToken.None)).Count);
+
+        // space is back above the target: the notices are withdrawn
+        SetSpace(freePercent: 16);
+        var recovered = await Prune.RunAsync(false, CancellationToken.None);
+        Assert.Equal(count, recovered.Withdrawn);
+        Assert.Empty(await Notices.PendingAsync(CancellationToken.None));
+        var log = await Notices.AllAsync(CancellationToken.None);
+        Assert.All(log, n =>
+        {
+            Assert.Equal(PruneNotice.CancelledBySystem, n.State);
+            Assert.Equal("space-recovered", n.Reason);
+        });
+        Assert.All(movies, m => Assert.True(File.Exists(m.Path)));
+    }
+
+    [Fact]
+    public async Task TotalSpace_IsStsPlusLts_AndReadsNoFile()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-total", ["T1 (2001)", "T2 (2002)", "T3 (2003)", "T4 (2004)", "T5 (2005)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c => c.Enabled = true);
+
+        // STS is nearly full, LTS is empty: together they are above the low mark
+        SetSpace(stsFree: 50_000, ltsFree: 950_000);
+        var calm = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.Equal(2 * VolumeBytes, calm.Space.TotalBytes);
+        Assert.Equal(1_000_000, calm.Space.FreeBytes);
+        Assert.False(calm.Plan.Active);
+
+        // both full: below
+        SetSpace(stsFree: 50_000, ltsFree: 50_000);
+        Assert.True((await Prune.PreviewAsync(CancellationToken.None)).Plan.Active);
+    }
+
+    // ---------------------------------------------------------------- order and protections
+
+    [Fact]
+    public async Task Order_OldestRealPlayFirst_ThenAddedDate_MarkedAsPlayedIsNotAPlay()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-order", ["Played Old A (2001)", "Never Played B (2002)", "Played Recently C (2003)", "Only Marked D (2004)", "Played Old E (2005)"]);
+        var (a, b, c, d, e) = (movies[0], movies[1], movies[2], movies[3], movies[4]);
+        await AgeAsync(a.Item, 300);
+        await AgeAsync(b.Item, 250);
+        await AgeAsync(c.Item, 400);
+        await AgeAsync(d.Item, 220);
+        await AgeAsync(e.Item, 200);
+        var hundred = DateTime.UtcNow.AddDays(-100);
+        PlayedAt(Admin, a.Item, hundred);
+        PlayedAt(Admin, e.Item, hundred);
+        PlayedAt(Admin, c.Item, DateTime.UtcNow.AddDays(-10));
+        var client = await ClientAsync();
+        await PostAsync(client, $"UserPlayedItems/{d.Item.Id}?userId={Admin.Id}"); // a click on "mark as played"
+        SetSpace(freePercent: 1);
+
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+
+        // a title nobody played is as old as its added date; the same last play is told apart by the added date
+        var order = preview.Plan.WouldAnnounce.Select(u => u.ItemId).ToList();
+        Assert.Equal([b.Item.Id, d.Item.Id, a.Item.Id, e.Item.Id, c.Item.Id], order);
+        Assert.Null(preview.Plan.WouldAnnounce.Single(u => u.ItemId == d.Item.Id).LastPlayedAt);
+        Assert.NotNull(preview.Plan.WouldAnnounce.Single(u => u.ItemId == a.Item.Id).LastPlayedAt);
+    }
+
+    [Fact]
+    public async Task Protections_Favorite_Watching_Request_TooNew_AreNeverCandidates()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-protect", ["Plain (2001)", "Loved (2002)", "Watching (2003)", "Requested (2004)", "Brand New (2005)"]);
+        var shows = await MakeSeriesAsync("pr-tv-protect", [("Series Loved", [2, 2]), ("Season Next", [2, 2]), ("Series Plain", [2, 2])]);
+        await AgeAllAsync(movies.Take(4).ToList(), 300);
+        await AgeAsync(movies[4].Item, 10);
+        foreach (var episode in shows.SelectMany(s => s.Episodes))
+        {
+            await AgeAsync(episode, 300);
+        }
+
+        Favorite(movies[1].Item);
+        Favorite(Library.GetItemById(shows[0].SeriesId)!);
+        Save(Admin, movies[2].Item, d => MarkPaused(d, DateTime.UtcNow.AddDays(-3)));
+        _pf.Watchlist.Entries.Add(new ArchiveWatchlistEntry(movies[3].Item.Id, "request", "someone"));
+        // Next Up: the first season of "Season Next" was watched, so season 2 is next in line
+        foreach (var episode in shows[1].Episodes.Where(e => e.ParentIndexNumber == 1))
+        {
+            PlayedAt(Admin, episode, DateTime.UtcNow.AddDays(-5));
+        }
+
+        SetSpace(freePercent: 1);
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+
+        string? ReasonOf(Guid id) => preview.Excluded.FirstOrDefault(u => u.ItemId == id)?.Reason;
+        Assert.Contains(preview.Plan.WouldAnnounce, u => u.ItemId == movies[0].Item.Id);
+        Assert.Equal("favorite", ReasonOf(movies[1].Item.Id));
+        Assert.Equal("in-progress", ReasonOf(movies[2].Item.Id));
+        Assert.Equal("request", ReasonOf(movies[3].Item.Id));
+        Assert.Equal("too-new", ReasonOf(movies[4].Item.Id));
+        Assert.Equal("favorite-series", ReasonOf(shows[0].Seasons[0]));
+        Assert.Equal("favorite-series", ReasonOf(shows[0].Seasons[1]));
+        Assert.Equal("next-up", ReasonOf(shows[1].Seasons[1]));
+        Assert.Contains(preview.Plan.WouldAnnounce, u => u.ItemId == shows[2].Seasons[0]); // a series loses its seasons one by one
+        Assert.Contains(preview.Plan.WouldAnnounce, u => u.ItemId == shows[2].Seasons[1]);
+    }
+
+    // ---------------------------------------------------------------- keep
+
+    [Fact]
+    public async Task Keep_PicksTheNextCandidate_WithAFullCountdown_AndUndoRestoresTheFirst()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-keep", ["K1 (2001)", "K2 (2002)", "K3 (2003)", "K4 (2004)"]);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            await AgeAsync(movies[i].Item, 400 - (i * 10)); // K1 is the oldest, K4 the youngest
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 99_500, ltsFree: 99_500); // 9.95%: the target needs 101 KB more, which is exactly two titles
+        await Prune.RunAsync(false, CancellationToken.None);
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal([movies[0].Item.Id, movies[1].Item.Id], pending.Select(n => n.ItemId).OrderBy(id => movies.FindIndex(m => m.Item.Id == id)));
+        var first = pending.Single(n => n.ItemId == movies[0].Item.Id);
+        await Notices.UpdateAsync(first.Id, n => n.PruneAt = DateTime.UtcNow.AddDays(1), CancellationToken.None); // almost due
+
+        var keep = await Prune.KeepAsync(first.Id, Admin.Id, CancellationToken.None);
+
+        Assert.Equal("kept", keep.Outcome);
+        Assert.Equal(PruneNotice.Kept, keep.Notice!.State);
+        Assert.Equal(Admin.Id, keep.Notice.ResolvedBy);
+        Assert.Equal(Admin.Username, keep.Notice.ResolvedByName);
+        var replacement = Assert.Single(keep.Replacements);
+        Assert.Equal(movies[2].Item.Id, replacement.ItemId); // the next one in line
+        Assert.Equal(first.Id, replacement.ReplacesNoticeId);
+        Assert.True((replacement.PruneAt - DateTime.UtcNow).TotalDays is > 6.99 and < 7.01, "a fresh, full countdown");
+        var now = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal(2, now.Count);
+        Assert.DoesNotContain(now, n => n.ItemId == movies[0].Item.Id);
+        Assert.Equal("already-kept", (await Prune.KeepAsync(first.Id, Admin.Id, CancellationToken.None)).Outcome);
+
+        // kept titles are protected
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.Equal("kept", preview.Excluded.Single(u => u.ItemId == movies[0].Item.Id).Reason);
+        Assert.Equal(Admin.Username, preview.Excluded.Single(u => u.ItemId == movies[0].Item.Id).Detail);
+
+        // a misclick: undo
+        var undone = await Prune.UndoKeepAsync(first.Id, CancellationToken.None);
+        Assert.Equal("undone", undone.Outcome);
+        Assert.Equal(PruneNotice.Pending, undone.Notice!.State);
+        Assert.True(undone.Notice.PruneAt >= DateTime.UtcNow.AddHours(23));
+        var after = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal([movies[0].Item.Id, movies[1].Item.Id], after.Select(n => n.ItemId).OrderBy(id => movies.FindIndex(m => m.Item.Id == id)));
+        Assert.Equal("keep-undone", (await Notices.GetAsync(replacement.Id, CancellationToken.None))!.Reason);
+        Assert.Equal("not-kept", (await Prune.UndoKeepAsync(first.Id, CancellationToken.None)).Outcome);
+    }
+
+    [Fact]
+    public async Task Kept_LastsUntilWatchedAgain_OrSixMonths()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-kept-life", ["L1 (2001)", "L2 (2002)", "L3 (2003)"]);
+        await AgeAllAsync(movies, 400);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var notices = await Notices.PendingAsync(CancellationToken.None);
+        var target = notices.First();
+        await Prune.KeepAsync(target.Id, Admin.Id, CancellationToken.None);
+        Assert.Equal("kept", (await Prune.PreviewAsync(CancellationToken.None)).Excluded.Single(u => u.ItemId == target.ItemId).Reason);
+
+        // watched after the keep: protected as "recently played" is the archive's business; here the keep simply lapses
+        var movie = movies.Single(m => m.Item.Id == target.ItemId).Item;
+        PlayedAt(Admin, movie, DateTime.UtcNow.AddDays(-30));
+        await Notices.UpdateAsync(target.Id, n => n.ResolvedAt = DateTime.UtcNow.AddDays(-60), CancellationToken.None);
+        var played = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.DoesNotContain(played.Excluded, u => u.ItemId == target.ItemId && u.Reason == "kept");
+        Assert.Contains(played.Plan.WouldAnnounce.Concat(played.NextInLine), u => u.ItemId == target.ItemId);
+
+        // six months without a play: the keep lapses too
+        Save(Admin, movie, d => d.LastPlayedDate = null);
+        await Notices.UpdateAsync(target.Id, n => n.ResolvedAt = DateTime.UtcNow.AddDays(-200), CancellationToken.None);
+        var old = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.DoesNotContain(old.Excluded, u => u.ItemId == target.ItemId && u.Reason == "kept");
+    }
+
+    // ---------------------------------------------------------------- prune day
+
+    [Fact]
+    public async Task PruneDay_ReChecksEveryRule_ThenDeletes_AndKeepsTheWatchHistory()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-day", ["D1 (2001)", "D2 (2002)", "D3 (2003)", "D4 (2004)", "D5 (2005)"]);
+        await AgeAllAsync(movies, 300);
+        PlayedAt(Admin, movies[4].Item, DateTime.UtcNow.AddDays(-250));
+        var userDataKey = movies[4].Item.GetUserDataKeys()[0];
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.True(pending.Count >= 4);
+        var byMovie = movies.ToDictionary(m => m.Item.Id);
+
+        // nothing is due yet
+        var early = await Prune.RunAsync(false, CancellationToken.None);
+        Assert.Equal(0, early.Pruned);
+
+        // in the meantime: a favourite, a request and a paused film
+        var announced = pending.Select(n => byMovie[n.ItemId]).ToList();
+        Favorite(announced[0].Item);
+        _pf.Watchlist.Entries.Add(new ArchiveWatchlistEntry(announced[1].Item.Id, "request", "someone"));
+        Save(Admin, announced[2].Item, d => MarkPaused(d, DateTime.UtcNow.AddDays(-1)));
+        var protectedCount = 3;
+        _f.Arr.Reset();
+
+        SetSpace(freePercent: 1);
+        var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+
+        Assert.Equal(protectedCount, day.Withdrawn);
+        Assert.Equal(pending.Count - protectedCount, day.Pruned);
+        var log = await Notices.AllAsync(CancellationToken.None);
+        Assert.Equal("favorite", log.Single(n => n.ItemId == announced[0].Item.Id && n.State == PruneNotice.CancelledBySystem).Reason);
+        Assert.Equal("request", log.Single(n => n.ItemId == announced[1].Item.Id && n.State == PruneNotice.CancelledBySystem).Reason);
+        Assert.Equal("in-progress", log.Single(n => n.ItemId == announced[2].Item.Id && n.State == PruneNotice.CancelledBySystem).Reason);
+        for (var i = 0; i < announced.Count; i++)
+        {
+            Assert.Equal(i < protectedCount, File.Exists(announced[i].Path));
+            Assert.Equal(i < protectedCount, Library.GetItemById(announced[i].Item.Id) is not null);
+        }
+
+        var pruned = log.Where(n => n.State == PruneNotice.Pruned).ToList();
+        Assert.All(pruned, n => Assert.True(n.FreedBytes > 0));
+        Assert.Contains("prune-delete", _f.Arr.Calls); // the arr deletes and unmonitors; the title stays in the arr
+        Assert.DoesNotContain("restore", _f.Arr.Calls);
+
+        // watch history stays: Jellyfin keeps the user data of the removed item (it comes back with the title)
+        Assert.Contains(pruned, n => n.ItemId == movies[4].Item.Id);
+        var db = await _f.Services.GetRequiredService<IDbContextFactory<JellyfinDbContext>>().CreateDbContextAsync();
+        await using (db)
+        {
+            Assert.True(await db.UserData.AnyAsync(d => d.CustomDataKey == userDataKey && d.Played));
+        }
+    }
+
+    [Fact]
+    public async Task ArrDown_PostponesTheDeletion_UntilItIsBack()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-arr", ["R1 (2001)", "R2 (2002)", "R3 (2003)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.NotEmpty(pending);
+        _f.Arr.Reset();
+        _f.Arr.Down = true;
+
+        var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+
+        Assert.Equal(0, day.Pruned);
+        Assert.True(day.Postponed >= 1);
+        Assert.All(movies, m => Assert.True(File.Exists(m.Path), "never delete what the arr still tracks"));
+        Assert.DoesNotContain("prune-delete", _f.Arr.Calls);
+        var still = await Notices.PendingAsync(CancellationToken.None);
+        Assert.Equal(pending.Count, still.Count);
+        Assert.Equal("arr-unreachable", still.First().Note);
+
+        _f.Arr.Reset();
+        var retry = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(9));
+        Assert.Equal(pending.Count, retry.Pruned);
+        Assert.Empty(await Notices.PendingAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Caps_LimitWhatIsAnnouncedAndPruned_UntilAnAdministratorConfirms()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-caps", ["C1 (2001)", "C2 (2002)", "C3 (2003)", "C4 (2004)", "C5 (2005)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c =>
+        {
+            c.Enabled = true;
+            c.MaxTitlesPerNight = 2;
+        });
+        SetSpace(freePercent: 1);
+
+        var run = await Prune.RunAsync(false, CancellationToken.None);
+        Assert.True(run.Announced == 2, "blocked: " + run.Blocked);
+        Assert.True(run.CapReached);
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.True(preview.Plan.CapReached);
+        Assert.Empty(preview.Plan.WouldAnnounce);
+
+        var confirmed = await Prune.RunAsync(true, CancellationToken.None);
+        Assert.True(confirmed.Announced >= 3);
+
+        // the same on the day: 2 per night, the rest wait for a confirmation
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+        Assert.Equal(2, day.Pruned);
+        Assert.Equal(pending.Count - 2, day.WaitingForConfirmation);
+        var rest = await Prune.RunAsync(true, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+        Assert.Equal(pending.Count - 2, rest.Pruned);
+    }
+
+    [Fact]
+    public async Task Caps_Gigabytes()
+    {
+        var root = await AddLibraryAsync("pr-mv-gb", CollectionTypeOptions.movies, "Movie");
+        _libraries.Add("pr-mv-gb");
+        var big = Path.Combine(root, "Big (2001)", "Big (2001).mkv");
+        Directory.CreateDirectory(Path.GetDirectoryName(big)!);
+        await using (var stream = File.Create(big))
+        {
+            stream.SetLength(1536L * 1024 * 1024); // 1.5 GB, sparse
+        }
+
+        var small = Fake(Path.Combine(root, "Small (2002)", "Small (2002).mkv"), 60_000);
+        await ScanAsync();
+        var bigMovie = Assert.IsType<Movie>(Library.FindByPath(big, false));
+        var smallMovie = Assert.IsType<Movie>(Library.FindByPath(small, false));
+        await AgeAsync(bigMovie, 400);
+        await AgeAsync(smallMovie, 300);
+        SetConfig(c =>
+        {
+            c.Enabled = true;
+            c.MaxGigabytesPerNight = 1;
+        });
+        SetSpace(freePercent: 1);
+
+        await Prune.RunAsync(false, CancellationToken.None);
+
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        Assert.DoesNotContain(pending, n => n.ItemId == bigMovie.Id); // 1.5 GB is over the 1 GB limit
+        Assert.Contains(pending, n => n.ItemId == smallMovie.Id);
+    }
+
+    // ---------------------------------------------------------------- archived titles
+
+    [Fact]
+    public async Task ArchivedTitles_PlanWithoutReadingLts_AndTheirDeletesAreBatchedInTheQueue()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-lts", ["Cold A (2001)", "Cold B (2002)", "Warm C (2003)"]);
+        await AgeAllAsync(movies, 300);
+        Mover.DeferredDeletesPaused = true; // the archive just wrote LTS: the disk counts as awake, and this test watches the queue
+        var rows = new List<StorageTier>();
+        foreach (var m in movies.Take(2))
+        {
+            rows.Add(await _f.Services.GetRequiredService<ArchiveService>().ArchiveFileAsync(new ArchiveFileRequest(m.Path, Path.GetDirectoryName(Path.GetDirectoryName(m.Path))!, [m.Item.Id]), CancellationToken.None));
+        }
+
+        Assert.All(rows, r => Assert.True(File.Exists(r.LtsPath)));
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        _f.Log.Reset();
+        _f.Arr.Reset();
+        using var atime = new AtimeWatch(rows.Select(r => r.LtsPath).ToArray(), _f.Lts);
+
+        // planning and announcing read no LTS file
+        var preview = await Prune.PreviewAsync(CancellationToken.None);
+        Assert.Equal("lts", preview.Plan.WouldAnnounce.Single(u => u.ItemId == movies[0].Item.Id).Tier);
+        await Prune.RunAsync(false, CancellationToken.None);
+        Assert.Equal(3, (await Notices.PendingAsync(CancellationToken.None)).Count);
+        Assert.Empty(_f.Log.LtsHits);
+        atime.AssertUntouched();
+
+        // the day: the archived titles' files are queued for deletion, once, in the queue the mover runs in a batch
+        var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+        Assert.Equal(3, day.Pruned);
+        Assert.Empty(_f.Log.LtsHits);
+        atime.AssertUntouched();
+        var queue = await Inventory.GetPendingLtsDeletesAsync(CancellationToken.None);
+        Assert.All(rows, r => Assert.Contains(queue, q => q.LtsPath == r.LtsPath && q.Reason == "pruned"));
+        Assert.All(rows, r => Assert.True(File.Exists(r.LtsPath), "the disk is not woken for each title"));
+        Assert.All(rows, r => Assert.Null(Inventory.GetByFile(r.FileId)));
+        Assert.False(File.Exists(movies[2].Path));
+        Assert.DoesNotContain("prune-unmonitor", _f.Arr.Calls); // archived: the arr was told when it was archived, nothing to ask again
+        Assert.Contains("prune-delete", _f.Arr.Calls); // the title still on STS
+        Assert.All(movies, m => Assert.Null(Library.GetItemById(m.Item.Id)));
+
+        // the mover deletes the batch when the disk is awake anyway
+        Mover.DeferredDeletesPaused = false;
+        _f.Services.GetRequiredService<FileReaderRegistry>().NoteLtsActivity();
+        var deleted = await Mover.RunDeferredDeletesAsync(CancellationToken.None);
+        Assert.True(deleted >= 2);
+        Assert.All(rows, r => Assert.False(File.Exists(r.LtsPath)));
+    }
+
+    // ---------------------------------------------------------------- guards
+
+    [Fact]
+    public async Task Guard_AnUnmountedLibraryRoot_MeansNoPruning()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-guard-a", ["G1 (2001)", "G2 (2002)"]);
+        await AgeAllAsync(movies, 300);
+        var emptied = await MakeMoviesAsync("pr-mv-guard-b", ["Gone (2003)"]);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        try
+        {
+            // the disk behind the second library disappears and leaves an empty mount point
+            Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(emptied[0].Path))!, true);
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetDirectoryName(emptied[0].Path))!);
+
+            var run = await Prune.RunAsync(false, CancellationToken.None);
+
+            Assert.Equal("library-unavailable", run.Blocked);
+            Assert.Equal(0, run.Announced);
+            Assert.Equal("library-unavailable", (await Prune.PreviewAsync(CancellationToken.None)).Blocked);
+            Assert.Empty(await Notices.PendingAsync(CancellationToken.None));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(emptied[0].Path))!, true); // removed with the library in DisposeAsync
+        }
+    }
+
+    // ---------------------------------------------------------------- API
+
+    [Fact]
+    public async Task Api_NoticesKeepUndo_Rights_AndAdminEndpoints()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-api", ["Api1 (2001)", "Api2 (2002)", "Api3 (2003)", "Api4 (2004)"]);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            await AgeAsync(movies[i].Item, 400 - (i * 10));
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 99_500, ltsFree: 99_500);
+        var admin = await CamelClientAsync();
+        var adminId = await UserIdAsync(admin);
+        using (var created = await admin.PostAsJsonAsync("/Users/New", new { Name = "prune-viewer", Password = "viewer-pw-1" }))
+        {
+            Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        }
+
+        using var viewer = await LoginAsync("prune-viewer", "viewer-pw-1");
+        var discover = _f.Services.GetRequiredService<IServerConfigurationManager>().GetConfiguration<JellyboostDiscoverConfiguration>(JellyboostDiscoverConfiguration.Key);
+        var before = discover.RequestUsers.ToList();
+        try
+        {
+            // admin-only endpoints
+            using (var denied = await viewer.GetAsync("/Jellyboost/Prune/Preview"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+
+            using (var denied = await viewer.PostAsync("/Jellyboost/Prune/Run", null))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+
+            using (var denied = await viewer.GetAsync("/Jellyboost/Prune/Log"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+
+            using (var anonymous = _f.CreateClient())
+            using (var unauthorized = await anonymous.GetAsync("/Jellyboost/Prune/Notices"))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+            }
+
+            // the preview, then a run
+            var preview = await GetJsonAsync(admin, "/Jellyboost/Prune/Preview");
+            Assert.True(preview.GetProperty("enabled").GetBoolean());
+            Assert.True(preview.GetProperty("active").GetBoolean());
+            Assert.Equal(2, preview.GetProperty("wouldAnnounce").GetArrayLength());
+            Assert.Equal(10, preview.GetProperty("lowPercent").GetInt32());
+            Assert.Equal(2_000_000, preview.GetProperty("space").GetProperty("totalBytes").GetInt64());
+            using var run = await admin.PostAsync("/Jellyboost/Prune/Run", null);
+            var runJson = JsonDocument.Parse(await run.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal(2, runJson.GetProperty("announced").GetInt32());
+
+            // everyone sees the notices of what they can see; the shape is what the apps read
+            var notices = await GetJsonAsync(viewer, "/Jellyboost/Prune/Notices");
+            Assert.Equal(2, notices.GetProperty("notices").GetArrayLength());
+            var n0 = notices.GetProperty("notices")[0];
+            Assert.Equal("movie", n0.GetProperty("kind").GetString());
+            Assert.Equal(movies[0].Item.Id, n0.GetProperty("itemId").GetString().ToGuid());
+            Assert.Equal("pending", n0.GetProperty("state").GetString());
+            Assert.Equal(7, n0.GetProperty("daysLeft").GetInt32());
+            Assert.True(n0.GetProperty("bytes").GetInt64() > 0);
+            Assert.True(n0.TryGetProperty("pruneAt", out _));
+            Assert.True(n0.TryGetProperty("announcedAt", out _));
+            var noticeId = n0.GetProperty("id").GetString().ToGuid();
+
+            // only the admin is a requester: the viewer sees the countdown but cannot keep
+            discover.RequestUsers = [adminId.ToString("N")];
+            Assert.False((await GetJsonAsync(viewer, "/Jellyboost/Prune/Notices")).GetProperty("canKeep").GetBoolean());
+            Assert.False((await GetJsonAsync(viewer, "/Jellyboost/Prune/Notices")).GetProperty("notices")[0].GetProperty("canKeep").GetBoolean());
+            using (var forbidden = await viewer.PostAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep", null))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            }
+
+            using (var forbidden = await viewer.DeleteAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            }
+
+            Assert.Equal(PruneNotice.Pending, (await Notices.GetAsync(noticeId, CancellationToken.None))!.State);
+
+            // the admin keeps it: a replacement is announced, with its own countdown
+            Assert.True((await GetJsonAsync(admin, "/Jellyboost/Prune/Notices")).GetProperty("notices")[0].GetProperty("canKeep").GetBoolean());
+            using var kept = await admin.PostAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep", null);
+            var keptJson = JsonDocument.Parse(await kept.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal(HttpStatusCode.OK, kept.StatusCode);
+            Assert.Equal("kept", keptJson.GetProperty("kept").GetProperty("state").GetString());
+            Assert.Equal(1, keptJson.GetProperty("replacements").GetArrayLength());
+            Assert.Equal(7, keptJson.GetProperty("replacements")[0].GetProperty("daysLeft").GetInt32());
+
+            // a requester may keep too; unknown notices are 404
+            discover.RequestUsers = [];
+            var next = (await GetJsonAsync(viewer, "/Jellyboost/Prune/Notices")).GetProperty("notices")[0].GetProperty("id").GetString().ToGuid();
+            using (var ok = await viewer.PostAsync($"/Jellyboost/Prune/Notices/{next}/Keep", null))
+            {
+                Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            }
+
+            using (var missing = await viewer.PostAsync($"/Jellyboost/Prune/Notices/{Guid.NewGuid()}/Keep", null))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            }
+
+            // undo the admin's keep
+            using (var undo = await admin.DeleteAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep"))
+            {
+                Assert.Equal(HttpStatusCode.OK, undo.StatusCode);
+                Assert.Equal("pending", JsonDocument.Parse(await undo.Content.ReadAsStringAsync()).RootElement.GetProperty("state").GetString());
+            }
+
+            using (var again = await admin.DeleteAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep"))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+            }
+
+            var log = JsonDocument.Parse(await admin.GetStringAsync("/Jellyboost/Prune/Log")).RootElement;
+            Assert.True(log.GetArrayLength() >= 3);
+            Assert.Contains(log.EnumerateArray(), e => e.GetProperty("state").GetString() == "kept" && e.GetProperty("resolvedByName").GetString() == "prune-viewer");
+        }
+        finally
+        {
+            discover.RequestUsers = before;
+        }
+    }
+
+    [Fact]
+    public async Task Visibility_NoticesOnlyForTitlesTheUserCanSee()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-vis", ["Vis1 (2001)", "Vis2 (2002)"]);
+        await AgeAllAsync(movies, 300);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 1);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var all = await Notices.PendingAsync(CancellationToken.None);
+        Assert.NotEmpty(all);
+        var admin = await ClientAsync();
+        using (var created = await admin.PostAsJsonAsync("/Users/New", new { Name = "prune-limited", Password = "limited-pw-1" }))
+        {
+            Assert.True(created.IsSuccessStatusCode);
+        }
+
+        var limited = Users.GetUserByName("prune-limited")!;
+        Assert.Equal(all.Count, (await Prune.GetVisibleNoticesAsync(limited.Id, CancellationToken.None)).Count);
+
+        // library access taken away
+        limited.SetPermission(PermissionKind.EnableAllFolders, false);
+        limited.SetPreference(PreferenceKind.EnabledFolders, Array.Empty<Guid>());
+        await Users.UpdateUserAsync(limited);
+        Assert.Empty(await Prune.GetVisibleNoticesAsync(limited.Id, CancellationToken.None));
+
+        // access to the library but a parental rating that is too high
+        limited.SetPermission(PermissionKind.EnableAllFolders, true);
+        limited.MaxParentalRatingScore = 1;
+        await Users.UpdateUserAsync(limited);
+        foreach (var m in movies)
+        {
+            m.Item.OfficialRating = "R";
+            await m.Item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None);
+        }
+
+        Assert.Empty(await Prune.GetVisibleNoticesAsync(limited.Id, CancellationToken.None));
+        limited.MaxParentalRatingScore = null;
+        await Users.UpdateUserAsync(limited);
+        Assert.Equal(all.Count, (await Prune.GetVisibleNoticesAsync(limited.Id, CancellationToken.None)).Count);
+    }
+
+    [Fact]
+    public async Task Seasons_AreAnnouncedAndPruned_NewestSeasonLast()
+    {
+        var shows = await MakeSeriesAsync("pr-tv-prune", [("Prune Show", [2, 2])], 60_000); // a season is 120 KB
+        foreach (var e in shows[0].Episodes)
+        {
+            await AgeAsync(e, e.ParentIndexNumber == 1 ? 400 : 300);
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 9); // 18 KB short... of 120 KB: one season is enough
+        await Prune.RunAsync(false, CancellationToken.None);
+        var pending = await Notices.PendingAsync(CancellationToken.None);
+        var notice = Assert.Single(pending);
+        Assert.Equal("season", notice.Kind);
+        Assert.Equal(shows[0].Seasons[0], notice.ItemId);
+        Assert.Equal(shows[0].SeriesId, notice.SeriesId);
+
+        var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
+
+        Assert.Equal(1, day.Pruned);
+        Assert.All(shows[0].Episodes.Where(e => e.ParentIndexNumber == 1), e => Assert.False(File.Exists(e.Path)));
+        Assert.All(shows[0].Episodes.Where(e => e.ParentIndexNumber == 2), e => Assert.True(File.Exists(e.Path)));
+        Assert.Null(Library.GetItemById(shows[0].Episodes.First(e => e.ParentIndexNumber == 1).Id));
+        Assert.NotNull(Library.GetItemById(shows[0].Episodes.First(e => e.ParentIndexNumber == 2).Id));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private async Task<HttpClient> CamelClientAsync()
+    {
+        var client = await ClientAsync();
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json; profile=\"CamelCase\"");
+        return client;
+    }
+
+    private async Task<HttpClient> LoginAsync(string name, string password)
+    {
+        var client = _f.CreateClient();
+        using var auth = new HttpRequestMessage(HttpMethod.Post, "/Users/AuthenticateByName") { Content = JsonContent.Create(new { Username = name, Pw = password }) };
+        auth.Headers.TryAddWithoutValidation(AuthHelper.AuthHeaderName, AuthHelper.DummyAuthHeader);
+        using var response = await client.SendAsync(auth);
+        response.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("AccessToken").GetString();
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json; profile=\"CamelCase\"");
+        client.DefaultRequestHeaders.Add(AuthHelper.AuthHeaderName, AuthHelper.DummyAuthHeader + $", Token=\"{token}\"");
+        return client;
+    }
+
+    private static async Task<JsonElement> GetJsonAsync(HttpClient client, string url)
+        => JsonDocument.Parse(await GetAsync(client, url)).RootElement.Clone();
+
+    private void SetConfig(Action<JellyboostPruneConfiguration> change)
+    {
+        var c = new JellyboostPruneConfiguration();
+        change(c);
+        _f.Services.GetRequiredService<IServerConfigurationManager>().SaveConfiguration(JellyboostPruneConfiguration.Key, c);
+    }
+
+    private void SetSpace(int freePercent)
+    {
+        var free = VolumeBytes * freePercent / 100;
+        SetSpace(free, free);
+    }
+
+    private void SetSpace(long stsFree, long ltsFree)
+    {
+        _f.Disk.Volumes.Clear();
+        _f.Disk.Volumes.Add((_f.Sts, VolumeBytes, stsFree));
+        _f.Disk.Volumes.Add((_f.Lts, VolumeBytes, ltsFree));
+    }
+
+    private async Task ClearNoticesAsync()
+    {
+        var db = _f.Services.GetRequiredService<JellyboostDatabase>().CreateContext();
+        await using (db)
+        {
+            await db.PruneNotices.ExecuteDeleteAsync();
+        }
+    }
+
+    private async Task AgeAllAsync(IEnumerable<MovieRef> movies, int days)
+    {
+        foreach (var m in movies)
+        {
+            await AgeAsync(m.Item, days);
+        }
+    }
+
+    private async Task AgeAsync(BaseItem item, int days)
+    {
+        item.DateCreated = DateTime.UtcNow.AddDays(-days);
+        await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None);
+        _aged.Add(item.Id);
+    }
+
+    private void PlayedAt(User user, BaseItem item, DateTime at)
+        => Save(user, item, d =>
+        {
+            d.Played = true;
+            d.PlayCount = 1;
+            d.LastPlayedDate = at;
+        });
+
+    private static void MarkPaused(UserItemData d, DateTime at)
+    {
+        d.PlaybackPositionTicks = TimeSpan.FromMinutes(10).Ticks;
+        d.LastPlayedDate = at;
+    }
+
+    private void Favorite(BaseItem item) => Save(Admin, item, d => d.IsFavorite = true);
+
+    private void Save(User user, BaseItem item, Action<UserItemData> change)
+    {
+        var data = UserData.GetUserData(user, item) ?? new UserItemData { Key = item.GetUserDataKeys()[0] };
+        change(data);
+        UserData.SaveUserData(user, item, data, UserDataSaveReason.Import, CancellationToken.None); // Import: no trigger reacts
+    }
+
+    private async Task<List<MovieRef>> MakeMoviesAsync(string library, string[] titles)
+    {
+        var root = await AddLibraryAsync(library, CollectionTypeOptions.movies, "Movie");
+        _libraries.Add(library);
+        for (var i = 0; i < titles.Length; i++)
+        {
+            Fake(Path.Combine(root, titles[i], titles[i] + ".mkv"), 50_000 + (i * 1000));
+        }
+
+        await ScanAsync();
+        var list = new List<MovieRef>();
+        foreach (var title in titles)
+        {
+            var path = Path.Combine(root, title, title + ".mkv");
+            var movie = Assert.IsType<Movie>(Library.FindByPath(path, false));
+            await SeedStreamsAsync(movie);
+            list.Add(new MovieRef(movie, path, await File.ReadAllBytesAsync(path)));
+        }
+
+        return list;
+    }
+
+    private async Task<List<Show>> MakeSeriesAsync(string library, (string Name, int[] EpisodesPerSeason)[] specs, int episodeBytes = 10_000)
+    {
+        var root = await AddLibraryAsync(library, CollectionTypeOptions.tvshows, "Series", "Season", "Episode");
+        _libraries.Add(library);
+        foreach (var (name, seasons) in specs)
+        {
+            for (var s = 1; s <= seasons.Length; s++)
+            {
+                for (var e = 1; e <= seasons[s - 1]; e++)
+                {
+                    Fake(Path.Combine(root, name, $"Season {s:00}", $"{name} S{s:00}E{e:00}.mkv"), episodeBytes + (s * 100) + e);
+                }
+            }
+        }
+
+        await ScanAsync();
+        var list = new List<Show>();
+        foreach (var (name, seasons) in specs)
+        {
+            var series = Assert.IsType<Series>(Library.FindByPath(Path.Combine(root, name), true));
+            var episodes = new List<Episode>();
+            var seasonIds = new List<Guid>();
+            for (var s = 1; s <= seasons.Length; s++)
+            {
+                for (var e = 1; e <= seasons[s - 1]; e++)
+                {
+                    var path = Path.Combine(root, name, $"Season {s:00}", $"{name} S{s:00}E{e:00}.mkv");
+                    var episode = Assert.IsType<Episode>(Library.FindByPath(path, false));
+                    await SeedStreamsAsync(episode);
+                    episodes.Add(episode);
+                    if (e == 1)
+                    {
+                        seasonIds.Add(episode.SeasonId);
+                    }
+                }
+            }
+
+            list.Add(new Show(series.Id, seasonIds, episodes));
+        }
+
+        return list;
+    }
+
+    private sealed record Show(Guid SeriesId, List<Guid> Seasons, List<Episode> Episodes);
+}
+
+internal static class PruneTestExtensions
+{
+    public static Guid ToGuid(this string? value) => Guid.Parse(value!);
+}

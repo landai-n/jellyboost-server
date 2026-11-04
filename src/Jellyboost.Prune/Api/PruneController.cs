@@ -71,8 +71,8 @@ public class PruneController : ControllerBase
             return Forbid();
         }
 
-        var now = DateTime.UtcNow;
         var result = await _service.KeepAsync(noticeId, userId, HttpContext.RequestAborted).ConfigureAwait(false);
+        var now = DateTime.UtcNow;
         return result.Outcome switch
         {
             "kept" or "already-kept" => new JellyboostPruneKeepResult
