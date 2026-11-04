@@ -10,6 +10,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyboost.Discover;
@@ -91,6 +92,8 @@ public static class DiscoverServiceCollectionExtensions
         services.AddSingleton<StateStore>();
         services.AddSingleton<LibraryIndex>();
         services.AddSingleton<WatchHistory>();
+        // each user's TMDB language; Jellyboost.Languages registers the real one later (the last registration wins)
+        services.TryAddSingleton<Jellyboost.Abstractions.IUserMetadataLanguage>(Jellyboost.Abstractions.NullUserMetadataLanguage.Instance);
         services.AddSingleton<FeedService>();
         services.AddSingleton<Jellyboost.Abstractions.IDiscoverRequestRights, DiscoverRequestRights>();
         services.AddSingleton<NetflixTop10Service>();
