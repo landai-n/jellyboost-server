@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Jellyboost.Grab;
+using Jellyboost.Services.Api;
+using Jellyfin.Extensions.Json;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -19,6 +21,69 @@ public class ContractTests
     private readonly ITestOutputHelper _output;
 
     public ContractTests(ITestOutputHelper output) => _output = output;
+
+    /// <summary>
+    /// The other direction: what Jellyboost's service endpoints write, serialized the way Jellyfin serializes controller
+    /// results, has the same keys as the contract's examples (camelCase, not Jellyfin's PascalCase).
+    /// </summary>
+    [Fact]
+    public void TheServiceEndpoints_WriteTheKeysOfTheExamples()
+    {
+        var dir = Environment.GetEnvironmentVariable(Variable);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+        {
+            _output.WriteLine($"SKIPPED: {Variable} is not set to a folder.");
+            return;
+        }
+
+        var checkedAny = false;
+        foreach (var file in Directory.GetFiles(dir, "jellyboost-*.json").Order())
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            var path = doc.RootElement.GetProperty("request").GetProperty("path").GetString()!.Split('?')[0];
+            var response = doc.RootElement.GetProperty("response");
+            Type? type = path switch
+            {
+                "/Jellyboost/Services/Library" => typeof(JellyboostLibraryPage),
+                "/Jellyboost/Services/Languages" => typeof(JellyboostServiceLanguages),
+                _ => null,
+            };
+            if (type is null || response.GetProperty("status").GetInt32() != 200)
+            {
+                continue;
+            }
+
+            var body = response.GetProperty("body");
+            var written = JsonSerializer.SerializeToElement(body.Deserialize(type, JsonDefaults.Options), type, JsonDefaults.Options);
+            AssertSameKeys(body, written, Path.GetFileName(file));
+            checkedAny = true;
+        }
+
+        Assert.True(checkedAny, "no Library or Languages example in " + dir);
+    }
+
+    private static void AssertSameKeys(JsonElement expected, JsonElement actual, string where)
+    {
+        if (expected.ValueKind == JsonValueKind.Object)
+        {
+            Assert.True(actual.ValueKind == JsonValueKind.Object, $"{where}: expected an object");
+            foreach (var p in expected.EnumerateObject())
+            {
+                // Jellyfin leaves out null values; a key the example has as null may be absent
+                if (!actual.TryGetProperty(p.Name, out var value))
+                {
+                    Assert.True(p.Value.ValueKind == JsonValueKind.Null, $"{where}: missing key {p.Name}");
+                    continue;
+                }
+
+                AssertSameKeys(p.Value, value, where + "." + p.Name);
+            }
+        }
+        else if (expected.ValueKind == JsonValueKind.Array && expected.GetArrayLength() > 0 && actual.ValueKind == JsonValueKind.Array)
+        {
+            AssertSameKeys(expected[0], actual[0], where + "[0]");
+        }
+    }
 
     [Fact]
     public void TheExamplesOfJellyboostGrab_ReadIntoTheModelsOfTheClient()

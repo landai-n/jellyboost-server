@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Mime;
+using System.Text.Json.Serialization;
 using Jellyboost.Languages;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
@@ -18,42 +19,55 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyboost.Services.Api;
 
 /// <summary>One movie, series or episode, as a service reads it.</summary>
+// The service endpoints answer in the contract's camelCase (jellyboost-grab CONTRACT.md), not Jellyfin's PascalCase.
 public class JellyboostLibraryItem
 {
     /// <summary>Gets or sets the Jellyfin item id (N format).</summary>
+    [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
     /// <summary>Gets or sets movie, series or episode.</summary>
+    [JsonPropertyName("kind")]
     public string Kind { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the name.</summary>
+    [JsonPropertyName("name")]
     public string? Name { get; set; }
 
     /// <summary>Gets or sets the original title.</summary>
+    [JsonPropertyName("originalTitle")]
     public string? OriginalTitle { get; set; }
 
     /// <summary>Gets or sets the year.</summary>
+    [JsonPropertyName("year")]
     public int? Year { get; set; }
 
     /// <summary>Gets or sets the path as Jellyfin sees it: the folder of a series, the video file of an episode or a movie.</summary>
+    [JsonPropertyName("path")]
     public string? Path { get; set; }
 
     /// <summary>Gets or sets the TMDB id.</summary>
+    [JsonPropertyName("tmdbId")]
     public int? TmdbId { get; set; }
 
     /// <summary>Gets or sets the IMDb id.</summary>
+    [JsonPropertyName("imdbId")]
     public string? ImdbId { get; set; }
 
     /// <summary>Gets or sets the TVDB id.</summary>
+    [JsonPropertyName("tvdbId")]
     public int? TvdbId { get; set; }
 
     /// <summary>Gets or sets the series of an episode (N format).</summary>
+    [JsonPropertyName("seriesId")]
     public string? SeriesId { get; set; }
 
     /// <summary>Gets or sets the season number of an episode.</summary>
+    [JsonPropertyName("season")]
     public int? Season { get; set; }
 
     /// <summary>Gets or sets the episode number.</summary>
+    [JsonPropertyName("episode")]
     public int? Episode { get; set; }
 }
 
@@ -61,9 +75,11 @@ public class JellyboostLibraryItem
 public class JellyboostLibraryPage
 {
     /// <summary>Gets or sets the items.</summary>
+    [JsonPropertyName("items")]
     public IReadOnlyList<JellyboostLibraryItem> Items { get; set; } = [];
 
     /// <summary>Gets or sets how many items match.</summary>
+    [JsonPropertyName("total")]
     public int Total { get; set; }
 }
 
@@ -71,6 +87,7 @@ public class JellyboostLibraryPage
 public class JellyboostScanRequest
 {
     /// <summary>Gets or sets the folders to scan.</summary>
+    [JsonPropertyName("paths")]
     public List<string> Paths { get; set; } = [];
 }
 
@@ -78,9 +95,11 @@ public class JellyboostScanRequest
 public class JellyboostServiceLanguages
 {
     /// <summary>Gets or sets the household languages.</summary>
+    [JsonPropertyName("household")]
     public IReadOnlyList<string> Household { get; set; } = [];
 
     /// <summary>Gets or sets one entry per user, without a name or an id.</summary>
+    [JsonPropertyName("users")]
     public IReadOnlyList<JellyboostServiceUserLanguages> Users { get; set; } = [];
 }
 
@@ -88,9 +107,11 @@ public class JellyboostServiceLanguages
 public class JellyboostServiceUserLanguages
 {
     /// <summary>Gets or sets the metadata language.</summary>
+    [JsonPropertyName("metadataLanguage")]
     public string? MetadataLanguage { get; set; }
 
     /// <summary>Gets or sets the languages understood.</summary>
+    [JsonPropertyName("understood")]
     public IReadOnlyList<string> Understood { get; set; } = [];
 }
 
