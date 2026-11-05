@@ -1,7 +1,8 @@
 using System.Net;
 using System.Web;
 using Jellyboost.Abstractions;
-using Jellyboost.Discover.Arr;
+using Jellyboost.Discover.Grab;
+using Jellyboost.Grab;
 using Jellyboost.Discover.Configuration;
 using Jellyboost.Discover.Feeds;
 using Jellyboost.Discover.Tmdb;
@@ -38,13 +39,10 @@ public sealed class LocaleTests : IDisposable
         var server = new Mock<IServerConfigurationManager>();
         server.Setup(s => s.Configuration).Returns(new ServerConfiguration { PreferredMetadataLanguage = "it" });
         var factory = new Factory(_tmdb);
-        var arr = new ArrLibrary(
-            new ArrClient(ArrKind.Radarr, factory, () => new ArrInstanceOptions(), NullLogger<ArrClient>.Instance),
-            new ArrClient(ArrKind.Sonarr, factory, () => new ArrInstanceOptions(), NullLogger<ArrClient>.Instance),
-            NullLogger<ArrLibrary>.Instance);
+        var grab = new GrabLibrary(new GrabClient(factory, new StaticGrabConnectionProvider(null), NullLogger<GrabClient>.Instance), NullLogger<GrabLibrary>.Instance);
         _feeds = new FeedService(
             new TmdbClient(factory, () => new TmdbOptions { Url = "https://tmdb.test/3/", Token = "eyJhbGciOi.payload.sig" }, NullLogger<TmdbClient>.Instance),
-            arr,
+            grab,
             _db.NewStore(),
             new LibraryIndex(library.Object),
             new WatchHistory(library.Object, Mock.Of<IUserManager>(), Mock.Of<IUserDataManager>()),
@@ -136,7 +134,7 @@ public sealed class LocaleTests : IDisposable
         Assert.Contains(keys, k => k.StartsWith(German.ToString("N"), StringComparison.Ordinal) && k.EndsWith(":de", StringComparison.Ordinal));
     }
 
-    /// <summary>TMDB answering in the language asked for; Radarr/Sonarr are not configured, so never called.</summary>
+    /// <summary>TMDB answering in the language asked for; jellyboost-grab is not configured, so never called.</summary>
     private sealed class FakeTmdb : HttpMessageHandler
     {
         private readonly List<(string Path, string? Language)> _calls = new();

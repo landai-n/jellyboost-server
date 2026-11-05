@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Jellyboost.Abstractions;
+using Jellyboost.Grab;
 using Jellyfin.Extensions.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -10,7 +11,7 @@ namespace Jellyboost.Releases.Api;
 
 /// <summary>
 /// The "better version" feature of the item details page: what quality tier a title has and the search for a better one
-/// (arr-releases). Allowed to administrators and to the users who may request in Discover.
+/// (jellyboost-grab). Allowed to administrators and to the users who may request in Discover.
 /// </summary>
 [ApiController]
 [Route("Jellyboost/Releases")]
@@ -39,7 +40,7 @@ public class ReleasesController : ControllerBase
     /// <response code="200">Tiers returned.</response>
     /// <response code="403">The user may not use this feature.</response>
     /// <response code="404">Item not found, or not a movie, series, season or episode.</response>
-    /// <response code="503">arr-releases is not configured or cannot be used.</response>
+    /// <response code="503">jellyboost-grab is not configured or cannot be used.</response>
     /// <returns>The tiers.</returns>
     [HttpGet("{itemId}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -58,7 +59,7 @@ public class ReleasesController : ControllerBase
             var item = await _service.GetAsync(itemId, HttpContext.RequestAborted).ConfigureAwait(false);
             return item is null ? NotFound() : item;
         }
-        catch (ReleasesException e)
+        catch (GrabException e)
         {
             return Failure(e);
         }
@@ -71,9 +72,9 @@ public class ReleasesController : ControllerBase
     /// <param name="itemId">The item.</param>
     /// <response code="200">Search started (or already running).</response>
     /// <response code="403">The user may not use this feature.</response>
-    /// <response code="404">Item not found, or arr-releases does not know its file.</response>
+    /// <response code="404">Item not found, or jellyboost-grab does not know its file.</response>
     /// <response code="409">Nothing to improve: every file has the best tier, or the item has no file.</response>
-    /// <response code="503">arr-releases is not configured or cannot be used.</response>
+    /// <response code="503">jellyboost-grab is not configured or cannot be used.</response>
     /// <returns>What was started.</returns>
     [HttpPost("{itemId}/Search")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -102,7 +103,7 @@ public class ReleasesController : ControllerBase
                 _ => result!,
             };
         }
-        catch (ReleasesException e)
+        catch (GrabException e)
         {
             return Failure(e);
         }
@@ -113,7 +114,7 @@ public class ReleasesController : ControllerBase
     /// <response code="200">Searches cancelled.</response>
     /// <response code="403">The user may not use this feature.</response>
     /// <response code="404">Item not found.</response>
-    /// <response code="503">arr-releases is not configured or cannot be used.</response>
+    /// <response code="503">jellyboost-grab is not configured or cannot be used.</response>
     /// <returns>How many were cancelled.</returns>
     [HttpDelete("{itemId}/Search")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -132,15 +133,15 @@ public class ReleasesController : ControllerBase
             var cancelled = await _service.CancelAsync(itemId, HttpContext.RequestAborted).ConfigureAwait(false);
             return cancelled is null ? NotFound() : new JellyboostReleasesCancelResult { Cancelled = cancelled.Value };
         }
-        catch (ReleasesException e)
+        catch (GrabException e)
         {
             return Failure(e);
         }
     }
 
     /// <summary>
-    /// "Out of sync" from the player: puts back what Jellyboost added to the file being played (an added subtitle file, or a dub
-    /// track merged in) and blocks that subtitle or release for the title. Open to every signed-in user, as anyone watching can
+    /// "Out of sync" from the player: puts back the previous file where Jellyboost merged an added subtitle or dub track into the file
+    /// being played. It cannot put back just one of them, and the donor release is not blocked for the title. Open to every signed-in user, as anyone watching can
     /// tell; nothing is lost, since the previous file is kept for 30 days.
     /// </summary>
     /// <param name="itemId">The movie or episode.</param>
@@ -148,7 +149,7 @@ public class ReleasesController : ControllerBase
     /// <response code="200">Put back.</response>
     /// <response code="400">Unknown kind.</response>
     /// <response code="404">Item not found, or nothing was added to its file (reason <c>nothing-to-undo</c>).</response>
-    /// <response code="503">arr-releases is not configured or cannot be used.</response>
+    /// <response code="503">jellyboost-grab is not configured or cannot be used.</response>
     /// <returns>What was put back.</returns>
     [HttpPost("{itemId}/OutOfSync")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -181,7 +182,7 @@ public class ReleasesController : ControllerBase
                 Reverted = done.Select(d => new JellyboostReleasesReverted { Kind = d.Kind, Language = d.Lang, Status = d.Status }).ToArray(),
             };
         }
-        catch (ReleasesException e)
+        catch (GrabException e)
         {
             return Failure(e);
         }
@@ -197,14 +198,15 @@ public class ReleasesController : ControllerBase
         return Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var userId) && _rights?.CanRequest(userId) == true;
     }
 
-    private ObjectResult Failure(ReleasesException e)
+    private ObjectResult Failure(GrabException e)
     {
         var (status, reason) = e.Failure switch
         {
-            ReleasesFailure.NotFound => (StatusCodes.Status404NotFound, "not-found"),
-            ReleasesFailure.NotConfigured => (StatusCodes.Status503ServiceUnavailable, "not-configured"),
-            ReleasesFailure.Unauthorized => (StatusCodes.Status503ServiceUnavailable, "unauthorized"),
-            ReleasesFailure.BadRequest => (StatusCodes.Status503ServiceUnavailable, "bad-request"),
+            GrabFailure.NotFound => (StatusCodes.Status404NotFound, "not-found"),
+            GrabFailure.NotConfigured => (StatusCodes.Status503ServiceUnavailable, "not-configured"),
+            GrabFailure.Unauthorized => (StatusCodes.Status503ServiceUnavailable, "unauthorized"),
+            GrabFailure.BadRequest or GrabFailure.LtsPath => (StatusCodes.Status503ServiceUnavailable, "bad-request"),
+            GrabFailure.Conflict => (StatusCodes.Status409Conflict, "conflict"),
             _ => (StatusCodes.Status503ServiceUnavailable, "unreachable"),
         };
         return StatusCode(status, new JellyboostReleasesError { Reason = reason, Message = e.Message });

@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Jellyboost.Abstractions;
 using Jellyboost.Archive;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data.Entities;
 using Jellyfin.Data.Enums;
 using Jellyfin.Server.Integration.Tests;
@@ -55,7 +55,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         await Worker.Recovered;
         Mover.PausePoint = null;
         _f.Disk.FreeBytes = null;
-        _f.Arr.Reset();
+        _f.Grab.Reset();
         await Store.CancelWhereAsync(_ => true, "test cleanup");
         await WaitUntilAsync(() => Mover.CurrentJobId.Equals(Guid.Empty), "the mover to be idle");
     }
@@ -548,74 +548,74 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         _ = jobD;
     }
 
-    // ---------------------------------------------------------------- 11. arr
+    // ---------------------------------------------------------------- 11. jellyboost-grab
 
     [Fact]
-    public async Task ArrDown_ArchiveStillCompletes_UnmonitorIsRetriedLater_AndRestoreRemonitors_FirstSnapshotOnly()
+    public async Task GrabDown_ArchiveStillCompletes_UnmonitorIsRetriedLater_AndRestoreRemonitors_FirstSnapshotOnly()
     {
-        var (movie, path, _) = await MakeMovieAsync("mv-arr", "Arr Movie (2020)", 60_000, tmdb: "603", imdb: "tt0133093");
-        _f.Arr.Down = true;
+        var (movie, path, _) = await MakeMovieAsync("mv-grab", "Grab Movie (2020)", 60_000, tmdb: "603", imdb: "tt0133093");
+        _f.Grab.Down = true;
 
         var job = (await Planner.EnqueueAsync(movie, ArchiveJob.KindArchive, ArchiveJob.OriginManual, null, null, CancellationToken.None)).Single().Job!;
         await WaitJobAsync(job.Id, ArchiveJob.Done);
-        var skipped = ArrSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!;
+        var skipped = GrabSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!;
         Assert.False(skipped.Captured);
         Assert.NotNull(skipped.Target); // the retry knows what to snapshot
-        var target = _f.Arr.SnapshotTargets.First();
+        var target = _f.Grab.SnapshotTargets.First();
         Assert.Equal(603, target.TmdbId);
-        Assert.Equal("tt0133093", target.ImdbId);
+        Assert.Equal("movie", target.Kind);
         Assert.Equal(path, Assert.Single(target.Paths)); // the STS path, never LTS
-        Assert.DoesNotContain(_f.Arr.Calls, c => c == "unmonitor");
-        Assert.True(Inventory.IsArchivedItem(movie.Id)); // archive done despite the arr being down
+        Assert.DoesNotContain(_f.Grab.Calls, c => c == "unmonitor");
+        Assert.True(Inventory.IsArchivedItem(movie.Id)); // archive done despite jellyboost-grab being down
 
-        // the arr comes back: snapshot (still the original monitor state) then unmonitor
-        var snapshotsAtArchive = _f.Arr.Calls.Count(c => c == "snapshot");
-        _f.Arr.Down = false;
-        await WaitUntilAsync(() => _f.Arr.Calls.Count(c => c == "unmonitor") == 1, "the unmonitor retry");
+        // jellyboost-grab comes back: snapshot (still the original wanted state) then unmonitor
+        var snapshotsAtArchive = _f.Grab.Calls.Count(c => c == "snapshot");
+        _f.Grab.Down = false;
+        await WaitUntilAsync(() => _f.Grab.Calls.Count(c => c == "unmonitor") == 1, "the unmonitor retry");
         // the call is recorded before the inventory saves it: wait for the saved snapshot too
-        await WaitUntilAsync(() => ArrSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!.Unmonitored, "the unmonitored snapshot to be saved");
-        var snap = ArrSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!;
+        await WaitUntilAsync(() => GrabSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!.Unmonitored, "the unmonitored snapshot to be saved");
+        var snap = GrabSnapshotJson.Deserialize(Inventory.GetByItem(movie.Id)!.ArrSnapshot)!;
         Assert.True(snap.Captured);
         Assert.True(snap.Unmonitored);
-        Assert.Equal(1, _f.Arr.Calls.Count(c => c == "unmonitor"));
+        Assert.Equal(1, _f.Grab.Calls.Count(c => c == "unmonitor"));
 
         // never re-snapshot over it, never unmonitor twice
         await Task.Delay(150);
         await Worker.MaintenanceAsync(CancellationToken.None);
-        var snapshotsBefore = _f.Arr.Calls.Count(c => c == "snapshot");
+        var snapshotsBefore = _f.Grab.Calls.Count(c => c == "snapshot");
         Assert.Equal(snapshotsAtArchive + 1, snapshotsBefore); // one retry of the skipped snapshot, then none
-        Assert.Equal(1, _f.Arr.Calls.Count(c => c == "unmonitor"));
+        Assert.Equal(1, _f.Grab.Calls.Count(c => c == "unmonitor"));
 
-        // restore: re-monitor after the swap, snapshot forgotten
+        // restore: wanted again after the swap, snapshot forgotten
         var restore = (await Planner.EnqueueAsync(movie, ArchiveJob.KindRestore, ArchiveJob.OriginManual, null, null, CancellationToken.None)).Single().Job!;
         await WaitJobAsync(restore.Id, ArchiveJob.Done);
         await WaitUntilAsync(() => Inventory.GetByItem(movie.Id)!.Tier == StorageTier.Sts, "the restore to drain");
-        Assert.Equal(1, _f.Arr.Calls.Count(c => c == "restore"));
+        Assert.Equal(1, _f.Grab.Calls.Count(c => c == "restore"));
         Assert.Null(Inventory.GetByItem(movie.Id)!.ArrSnapshot);
-        Assert.Equal(snapshotsBefore, _f.Arr.Calls.Count(c => c == "snapshot"));
+        Assert.Equal(snapshotsBefore, _f.Grab.Calls.Count(c => c == "snapshot"));
     }
 
     [Fact]
-    public async Task Arr_SnapshotIsTakenBeforeTheSwap_AndEpisodesCarryTvdbAndSxxEyy()
+    public async Task Grab_SnapshotIsTakenBeforeTheSwap_AndEpisodesCarryTmdbAndSxxEyy()
     {
-        var eps = await MakeSeasonAsync("tv-arr", "Arr Show", 2, 50_000);
+        var eps = await MakeSeasonAsync("tv-grab", "Grab Show", 2, 50_000);
         var series = Library.GetItemById(eps[0].SeriesId)!;
-        series.SetProviderId(MetadataProvider.Tvdb, "81189");
+        series.SetProviderId(MetadataProvider.Tmdb, "81189");
         await series.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None);
         string? stateAtSnapshot = null;
-        _f.Arr.OnSnapshot = () => stateAtSnapshot = Inventory.GetByItem(eps[1].Id)?.Tier;
+        _f.Grab.OnSnapshot = () => stateAtSnapshot = Inventory.GetByItem(eps[1].Id)?.Tier;
 
         var job = (await Planner.EnqueueAsync(Library.GetItemById(eps[1].Id)!, ArchiveJob.KindArchive, ArchiveJob.OriginManual, null, null, CancellationToken.None)).Single().Job!;
         await WaitJobAsync(job.Id, ArchiveJob.Done);
-        _f.Arr.OnSnapshot = null;
+        _f.Grab.OnSnapshot = null;
 
-        Assert.Equal(StorageTier.Archiving, stateAtSnapshot); // still served from STS when the arr is asked
-        var target = Assert.Single(_f.Arr.SnapshotTargets);
-        Assert.Equal(ArrServiceKind.Sonarr, target.Service);
-        Assert.Equal(81189, target.TvdbId);
-        Assert.Equal(new ArrEpisodeRef(1, 2), Assert.Single(target.Episodes));
+        Assert.Equal(StorageTier.Archiving, stateAtSnapshot); // still served from STS when jellyboost-grab is asked
+        var target = Assert.Single(_f.Grab.SnapshotTargets);
+        Assert.Equal("series", target.Kind);
+        Assert.Equal(81189, target.TmdbId);
+        Assert.Equal(new GrabEpisodeRef(1, 2), Assert.Single(target.Episodes));
         Assert.DoesNotContain(target.Paths, p => Inventory.IsArchivedPath(p));
-        Assert.Equal(new[] { "snapshot", "unmonitor" }, _f.Arr.Calls.ToArray());
+        Assert.Equal(new[] { "snapshot", "unmonitor" }, _f.Grab.Calls.ToArray());
     }
 
     // ---------------------------------------------------------------- 12. prefetch
@@ -986,7 +986,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
             await Archive.ArchiveFileAsync(new ArchiveFileRequest(e.Path, libRoot, [e.Id], e.SeriesId, e.SeasonId), CancellationToken.None);
         }
 
-        // Sonarr imported a new episode while the others were archived
+        // jellyboost-grab imported a new episode while the others were archived
         var seasonDir = Path.GetDirectoryName(eps[0].Path)!;
         var added = Fake(Path.Combine(seasonDir, "Merge Show S01E03.mkv"), 33_010);
         var addedBytes = await File.ReadAllBytesAsync(added);

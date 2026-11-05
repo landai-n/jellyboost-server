@@ -64,20 +64,6 @@ public class JellyboostDiscoverConfiguration
     /// <summary>TMDB language ("fr"); empty = Jellyfin's preferred metadata language.</summary>
     public string MetadataLanguage { get; set; } = string.Empty;
 
-    /// <summary>Radarr as seen from the Jellyfin server; empty = not configured.</summary>
-    public string RadarrUrl { get; set; } = string.Empty;
-    public string RadarrApiKey { get; set; } = string.Empty;
-    public int RadarrQualityProfileId { get; set; }
-    public string RadarrRootFolder { get; set; } = string.Empty;
-    /// <summary>When Radarr may grab a movie: announced, inCinemas or released.</summary>
-    public string RadarrMinimumAvailability { get; set; } = "released";
-
-    /// <summary>Sonarr as seen from the Jellyfin server; empty = not configured.</summary>
-    public string SonarrUrl { get; set; } = string.Empty;
-    public string SonarrApiKey { get; set; } = string.Empty;
-    public int SonarrQualityProfileId { get; set; }
-    public string SonarrRootFolder { get; set; } = string.Empty;
-
     /// <summary>Jellyfin user ids allowed to request; empty = everyone.</summary>
     public List<string> RequestUsers { get; set; } = new();
 

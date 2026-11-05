@@ -3,17 +3,18 @@ using System;
 namespace Jellyboost.Data.Entities;
 
 /// <summary>
-/// The original language of a title as Radarr or Sonarr says it, cached so the arr is asked once per title. Only answers are
-/// stored (a title the arr did not know is not).
+/// The original language of a title as jellyboost-grab says it, cached so it is asked once per title. Only answers are
+/// stored (a title it did not know is not). Entries written when Radarr and Sonarr were asked have keys of another shape
+/// (<c>radarr:tmdb:603</c>) and are never read again.
 /// </summary>
 public class ReleasesTitleLanguage
 {
-    /// <summary>Gets or sets the key: the app and the provider id, for example <c>radarr:tmdb:603</c>.</summary>
+    /// <summary>Gets or sets the key: the kind and the TMDB id, for example <c>movie:tmdb:603</c>.</summary>
     public string Key { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the language name as the arr spells it (for example French); empty when the arr does not say.</summary>
+    /// <summary>Gets or sets the language as jellyboost-grab spells it (a tier language key, for example french); empty when it does not say.</summary>
     public string Language { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets when the arr was asked (UTC).</summary>
+    /// <summary>Gets or sets when jellyboost-grab was asked (UTC).</summary>
     public DateTime CheckedAt { get; set; }
 }

@@ -1,9 +1,11 @@
 using System.Net;
 using System.Text.Json;
 using Jellyboost.Archive;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data;
 using Jellyboost.Data.Entities;
+using Jellyboost.Grab;
+using Jellyboost.Grab.Tests;
 using Jellyboost.Releases;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
@@ -69,7 +71,7 @@ public sealed partial class ReleasesEndpointTests
         return (lib, file, id);
     }
 
-    private async Task<(string Library, Guid[] Episodes, string[] Files, Guid SeriesId)> SeriesAsync(string name, string tvdb)
+    private async Task<(string Library, Guid[] Episodes, string[] Files, Guid SeriesId)> SeriesAsync(string name, string tmdb)
     {
         var root = await AddLibraryAsync("series-" + name, CollectionTypeOptions.tvshows, "Series", "Season", "Episode");
         var files = Enumerable.Range(1, 3).Select(e => Fake(Path.Combine(root, name, "Season 01", $"{name} S01E0{e}.mkv"), 1024 + e)).ToArray();
@@ -80,14 +82,14 @@ public sealed partial class ReleasesEndpointTests
             await SeedStreamsAsync(e, Subs(2, "eng"));
         }
 
-        await TagAsync(episodes[0].SeriesId, MetadataProvider.Tvdb, tvdb);
+        await TagAsync(episodes[0].SeriesId, MetadataProvider.Tmdb, tmdb);
         return (root, episodes.Select(e => e.Id).ToArray(), files, episodes[0].SeriesId);
     }
 
-    private void ArrKnows(string language, string app = "radarr")
+    private void GrabKnows(string language)
     {
-        _f.Arr.Reset();
-        _f.Arr.Titles = q => new ArrTitleInfo(q.Service, 11, "Title", language);
+        _f.Grab.Reset();
+        _f.Grab.Titles = q => new GrabTitleInfo(11, q.Kind, "Title", language);
     }
 
     [Fact]
@@ -96,9 +98,8 @@ public sealed partial class ReleasesEndpointTests
         var (lib, file, id) = await TaggedMovieAsync("Measured", "9001", Audio(2, "fre"), Subs(3, "eng"));
         var row = await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
         Assert.True(Inventory.IsArchivedItem(id));
-        ArrKnows("English");
-        _r.Releases.Lookup = """{"items":[]}""";
-        _r.Releases.Reset();
+        GrabKnows("english");
+        _r.Fake.Reset();
         _f.Log.Reset();
         using var atime = new AtimeWatch(row.LtsPath, _f.Lts);
         var client = await CamelClientAsync();
@@ -115,25 +116,24 @@ public sealed partial class ReleasesEndpointTests
         Assert.True(tier.GetProperty("measured").GetBoolean());
         Assert.Equal(2, tier.GetProperty("effectiveTier").GetInt32());
         Assert.Equal("measured", second.GetProperty("source").GetString());
-        Assert.Single(_f.Arr.Calls, c => c == "find-title"); // the original language is asked of the arr once
+        Assert.Single(_f.Grab.Calls, c => c == "find-title"); // the original language is asked of jellyboost-grab once
         var db = _f.Services.GetRequiredService<JellyboostDatabase>().CreateContext();
-        Assert.Equal("English", Assert.Single(db.ReleasesTitleLanguages, l => l.Key == "radarr:tmdb:9001").Language);
-        Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
+        Assert.Equal("english", Assert.Single(db.ReleasesTitleLanguages, l => l.Key == "movie:tmdb:9001").Language);
+        Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
         Assert.Empty(_f.Log.LtsHits);
         atime.AssertUntouched();
     }
 
     [Fact]
-    public async Task Tier_UsesTheFrenchLadder_WhenTheArrSaysFrench_AndTheStandardOneWhenItDoesNotKnow()
+    public async Task Tier_UsesTheFrenchLadder_WhenJellyboostGrabSaysFrench_AndTheStandardOneWhenItDoesNotKnow()
     {
         var (lib, file, id) = await TaggedMovieAsync("Lang", "9002", Audio(2, "fra"), Subs(3, "eng"));
         var other = await TaggedMovieAsync("Unknown", "9003", Audio(2, "fra"), Subs(3, "eng"));
         await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
-        _r.Releases.Lookup = """{"items":[]}""";
         var client = await CamelClientAsync();
 
-        _f.Arr.Reset();
-        _f.Arr.Titles = q => q.TmdbId == 9002 ? new ArrTitleInfo(q.Service, 1, "L", "French") : null;
+        _f.Grab.Reset();
+        _f.Grab.Titles = q => q.TmdbId == 9002 ? new GrabTitleInfo(1, q.Kind, "L", "french") : null;
         var french = await GetJsonAsync(client, id);
         var unknown = await GetJsonAsync(client, other.Id);
 
@@ -145,19 +145,18 @@ public sealed partial class ReleasesEndpointTests
     }
 
     [Fact]
-    public async Task Tier_WhenTheArrIsDown_UsesTheStandardLadder_AndRetriesTheLanguageLater()
+    public async Task Tier_WhenJellyboostGrabIsDown_UsesTheStandardLadder_AndRetriesTheLanguageLater()
     {
-        var (_, _, id) = await TaggedMovieAsync("ArrDown", "9004", Subs(2, "eng"));
-        _f.Arr.Reset();
-        _f.Arr.Down = true;
-        _r.Releases.Lookup = """{"items":[]}""";
+        var (_, _, id) = await TaggedMovieAsync("GrabDown", "9004", Subs(2, "eng"));
+        _f.Grab.Reset();
+        _f.Grab.Down = true;
         var client = await CamelClientAsync();
 
         var view = await GetJsonAsync(client, id);
 
         Assert.Equal("measured", view.GetProperty("source").GetString());
         Assert.Equal(4, view.GetProperty("summary").GetProperty("worstTier").GetInt32());
-        _f.Arr.Reset();
+        _f.Grab.Reset();
     }
 
     [Fact]
@@ -169,9 +168,8 @@ public sealed partial class ReleasesEndpointTests
             await Archive.ArchiveFileAsync(new ArchiveFileRequest(files[i], root, [episodes[i]], seriesId, ((Episode)Library.GetItemById(episodes[i])!).SeasonId), CancellationToken.None);
         }
 
-        ArrKnows("English");
-        _r.Releases.Lookup = """{"items":[]}""";
-        _r.Releases.Reset();
+        GrabKnows("english");
+        _r.Fake.Reset();
         _f.Log.Reset();
         var client = await CamelClientAsync();
 
@@ -183,18 +181,17 @@ public sealed partial class ReleasesEndpointTests
         Assert.Equal(3, view.GetProperty("summary").GetProperty("known").GetInt32());
         Assert.Equal(4, view.GetProperty("summary").GetProperty("worstTier").GetInt32());
         Assert.Equal(3, view.GetProperty("items").GetArrayLength());
-        Assert.All(view.GetProperty("items").EnumerateArray(), i => Assert.Equal("sonarr", i.GetProperty("app").GetString()));
+        Assert.All(view.GetProperty("items").EnumerateArray(), i => Assert.Equal("series", i.GetProperty("kind").GetString()));
         Assert.Contains("S01E01", view.GetProperty("items")[0].GetProperty("title").GetString(), StringComparison.Ordinal);
-        Assert.Single(_f.Arr.Calls, c => c == "find-title"); // one call for the whole series
+        Assert.Single(_f.Grab.Calls, c => c == "find-title"); // one call for the whole series
         Assert.Empty(_f.Log.LtsHits);
     }
 
     [Fact]
-    public async Task Tier_OfAFileOnTheLibraryDisk_ThatArrReleasesDoesNotTrack_IsMeasuredToo()
+    public async Task Tier_OfAFileOnTheLibraryDisk_ThatJellyboostGrabDoesNotTrack_IsMeasuredToo()
     {
         var (_, _, id) = await TaggedMovieAsync("Untracked", "9005", Subs(2, "eng"));
-        ArrKnows("English");
-        _r.Releases.Lookup = """{"items":[]}""";
+        GrabKnows("english");
         var client = await CamelClientAsync();
 
         var view = await GetJsonAsync(client, id);
@@ -205,33 +202,32 @@ public sealed partial class ReleasesEndpointTests
     }
 
     [Fact]
-    public async Task Search_OfAnArchivedMovie_WaitsForTheArr_ThenWalksOnStsPathsOnly()
+    public async Task Search_OfAnArchivedMovie_WaitsForJellyboostGrab_ThenSearchesOnStsPathsOnly()
     {
         var (lib, file, id) = await TaggedMovieAsync("Waits", "9006", Subs(2, "eng"));
         var row = await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
-        ArrKnows("English");
-        _r.Releases.Lookup = """{"items":[]}"""; // the arr dropped the missing file
-        _r.Releases.Reset();
+        GrabKnows("english");
+
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
 
         using var response = await client.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        // restored, but arr-releases does not know the file yet: the panel waits, the arr is asked to rescan, arr-releases to reread
-        await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) == "waiting-for-arr", "the wait for the arr");
+        // restored, but jellyboost-grab does not know the file yet: the panel waits and the title is rescanned
+        await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) == "waiting-for-grab", "the wait for jellyboost-grab");
         Assert.False(Inventory.IsArchivedItem(id));
         var waiting = (await GetJsonAsync(client, id)).GetProperty("preparing");
         Assert.Equal((1, 1), (waiting.GetProperty("files").GetInt32(), waiting.GetProperty("filesReady").GetInt32()));
-        await UntilAsync(() => _f.Arr.Calls.Contains("rescan") && _r.Releases.Requests.Any(r => r.Route == "POST /rescan"), "the rescans");
-        Assert.DoesNotContain(_r.Releases.Requests, r => r.Route == "POST /walks");
+        await UntilAsync(() => _f.Grab.Calls.Contains("rescan"), "the rescan");
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
 
         // now it knows the file
-        _r.Releases.Lookup = Lookup(4);
-        await UntilAsync(() => _r.Releases.Requests.Any(r => r.Route == "POST /walks"), "the walk to start");
-        var walk = Assert.Single(_r.Releases.Requests, r => r.Route == "POST /walks");
-        Assert.Contains(Path.GetFileName(file), walk.Body, StringComparison.Ordinal);
-        Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
-        Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
+        Known(file, 4);
+        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start");
+        Assert.Contains(_r.Fake.Requests, r => r.Path == "/lookup" && r.Body.Contains(Path.GetFileName(file), StringComparison.Ordinal));
+        Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
+        Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
         await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) is null, "the pending search to be gone");
 
         // the policy's idle rule counts the restore as a use: the file is not queued to go back at once
@@ -242,7 +238,7 @@ public sealed partial class ReleasesEndpointTests
     }
 
     [Fact]
-    public async Task Search_OfAPartlyArchivedSeason_RestoresOnlyTheArchivedFiles_ThenWalksAllOfThem()
+    public async Task Search_OfAPartlyArchivedSeason_RestoresOnlyTheArchivedFiles_ThenSearchesAllOfThem()
     {
         var (root, episodes, files, seriesId) = await SeriesAsync("Partly", "7002");
         var seasonId = ((Episode)Library.GetItemById(episodes[0])!).SeasonId;
@@ -251,32 +247,34 @@ public sealed partial class ReleasesEndpointTests
             await Archive.ArchiveFileAsync(new ArchiveFileRequest(files[i], root, [episodes[i]], seriesId, seasonId), CancellationToken.None);
         }
 
-        ArrKnows("English");
-        _r.Releases.LookupFor = _ => """{"items":[""" + string.Join(",", Enumerable.Range(1, 3).Select(n => $$"""{"app":"sonarr","id":{{n}},"title":"E{{n}}","seriesTitle":"Partly","season":1,"episode":{{n}},"originalLanguage":"English","tier":4,"effectiveTier":4,"dub":{"status":"yes"},"walk":null}""")) + "]}";
-        _r.Releases.Reset();
+        GrabKnows("english");
+        _r.Fake.AddSeries(3, 7002, "Partly", 1, 3, pathOf: (_, e) => files[e - 1]);
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
         var store = _f.Services.GetRequiredService<ArchiveJobStore>();
         var before = (await store.ListAsync(null, 0, 500)).Jobs.Count(j => j.Kind == ArchiveJob.KindRestore);
 
         using var response = await client.PostAsync($"/Jellyboost/Releases/{seasonId}/Search", null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await UntilAsync(() => _r.Releases.Requests.Any(r => r.Route == "POST /walks"), "the walk to start");
+        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/3/search"), "the search to start");
 
         var restores = (await store.ListAsync(null, 0, 500)).Jobs.Where(j => j.Kind == ArchiveJob.KindRestore).ToList();
         Assert.Equal(before + 2, restores.Count);
         Assert.Equal(new HashSet<Guid>([episodes[0], episodes[1]]), restores.Skip(0).Select(j => j.ItemId).Where(i => episodes.Contains(i)).ToHashSet());
-        var walk = Assert.Single(_r.Releases.Requests, r => r.Route == "POST /walks");
-        Assert.All(files, f => Assert.Contains(Path.GetFileName(f), walk.Body, StringComparison.Ordinal));
-        Assert.DoesNotContain(_f.Lts, walk.Body, StringComparison.Ordinal);
+        var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/3/search");
+        Assert.Equal("""{"season":1,"download":true}""", search.Body); // the three episodes of the season are searched as a season
+        var lookup = _r.Fake.Requests.Last(r => r.Path == "/lookup");
+        Assert.All(files, f => Assert.Contains(Path.GetFileName(f), lookup.Body, StringComparison.Ordinal));
+        Assert.DoesNotContain(_f.Lts, lookup.Body, StringComparison.Ordinal);
         Assert.All(episodes, e => Assert.False(Inventory.IsArchivedItem(e)));
     }
 
     [Fact]
     public async Task Search_OfAFileOnTheLibraryDisk_NeverRestoresAnything()
     {
-        var (_, _, id) = await MovieAsync("Plain");
-        _r.Releases.Lookup = Lookup(4);
-        _r.Releases.Reset();
+        var (_, file, id) = await MovieAsync("Plain");
+        Known(file, 4);
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
         var store = _f.Services.GetRequiredService<ArchiveJobStore>();
         var before = (await store.ListAsync(null, 0, 500)).Total;
@@ -286,7 +284,7 @@ public sealed partial class ReleasesEndpointTests
         var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Null(Phase(json.GetProperty("item")));
-        Assert.Single(_r.Releases.Requests, r => r.Route == "POST /walks");
+        Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/search");
         Assert.Equal(before, (await store.ListAsync(null, 0, 500)).Total);
     }
 
@@ -295,9 +293,9 @@ public sealed partial class ReleasesEndpointTests
     {
         var (lib, file, id) = await TaggedMovieAsync("Cancelled", "9007", Subs(2, "eng"));
         await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
-        ArrKnows("English");
-        _r.Releases.Lookup = Lookup(4);
-        _r.Releases.Reset();
+        GrabKnows("english");
+        Known(file, 4);
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
         var store = _f.Services.GetRequiredService<ArchiveJobStore>();
         _f.Disk.Prefix = _f.Sts;
@@ -325,7 +323,7 @@ public sealed partial class ReleasesEndpointTests
         }
 
         await Task.Delay(600);
-        Assert.DoesNotContain(_r.Releases.Requests, r => r.Route == "POST /walks");
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
         Assert.True(Inventory.IsArchivedItem(id));
     }
 
@@ -334,13 +332,13 @@ public sealed partial class ReleasesEndpointTests
     {
         var (lib, file, id) = await TaggedMovieAsync("CancelLate", "9008", Subs(2, "eng"));
         await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
-        ArrKnows("English");
-        _r.Releases.Lookup = """{"items":[]}"""; // arr-releases never learns the file: the search stays pending
-        _r.Releases.Reset();
+        GrabKnows("english");
+        // jellyboost-grab never learns the file: the search stays pending
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
 
         using var response = await client.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
-        await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) == "waiting-for-arr", "the wait for the arr");
+        await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) == "waiting-for-grab", "the wait for jellyboost-grab");
 
         using var cancel = await client.DeleteAsync($"/Jellyboost/Releases/{id}/Search");
 
@@ -351,16 +349,15 @@ public sealed partial class ReleasesEndpointTests
     }
 
     [Fact]
-    public async Task ArrReleasesNeverLearningTheFile_DropsThePendingSearchAfterTheTimeout()
+    public async Task JellyboostGrabNeverLearningTheFile_DropsThePendingSearchAfterTheTimeout()
     {
         var (lib, file, id) = await TaggedMovieAsync("TimesOut", "9009", Subs(2, "eng"));
         await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
-        ArrKnows("English");
-        _r.Releases.Lookup = """{"items":[]}""";
-        _r.Releases.Reset();
+        GrabKnows("english");
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
-        var before = _r.Preparation.ArrTimeout;
-        _r.Preparation.ArrTimeout = TimeSpan.FromMilliseconds(500);
+        var before = _r.Preparation.GrabTimeout;
+        _r.Preparation.GrabTimeout = TimeSpan.FromMilliseconds(500);
         try
         {
             using var response = await client.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
@@ -370,10 +367,10 @@ public sealed partial class ReleasesEndpointTests
         }
         finally
         {
-            _r.Preparation.ArrTimeout = before;
+            _r.Preparation.GrabTimeout = before;
         }
 
-        Assert.DoesNotContain(_r.Releases.Requests, r => r.Route == "POST /walks");
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
         Assert.False(Inventory.IsArchivedItem(id)); // the file stays restored
     }
 
@@ -400,8 +397,7 @@ public sealed partial class ReleasesEndpointTests
 
         using var second = new ReleasesFactory(new ArchiveFactoryOptions(Enabled: true, Root: root));
         second.Token = savedToken; // the sign-in is in the data directory too
-        second.Arr.Titles = q => new ArrTitleInfo(q.Service, 1, "T", "English");
-        second.Releases.Lookup = """{"items":[]}""";
+        second.Grab.Titles = q => new GrabTitleInfo(1, q.Kind, "T", "english");
         var h2 = new RestartHarness(second, _out);
         var client2 = await h2.CamelAsync();
 
@@ -414,11 +410,11 @@ public sealed partial class ReleasesEndpointTests
             j.NextAttemptAt = null;
             j.DeferReason = null;
         });
-        await UntilAsync(async () => Phase(await ReadAsync(client2, id)) == "waiting-for-arr", "the restore to finish after the restart");
+        await UntilAsync(async () => Phase(await ReadAsync(client2, id)) == "waiting-for-grab", "the restore to finish after the restart");
         Assert.True(File.Exists(file));
-        second.Releases.Lookup = Lookup(4);
-        await UntilAsync(() => second.Releases.Requests.Any(r => r.Route == "POST /walks"), "the walk to start after the restart");
-        Assert.All(second.Releases.Requests, r => Assert.DoesNotContain(second.Lts, r.Body, StringComparison.Ordinal));
+        second.Fake.AddMovie(5, 9100, "Restart", path: file, tier: 4);
+        await UntilAsync(() => second.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start after the restart");
+        Assert.All(second.Fake.Requests, r => Assert.DoesNotContain(second.Lts, r.Body, StringComparison.Ordinal));
         Assert.Equal(0, second.Services.GetRequiredService<JellyboostDatabase>().CreateContext().ReleasesPendingSearches.Count());
     }
 
@@ -455,8 +451,7 @@ public sealed partial class ReleasesEndpointTests
             movie.SetProviderId(MetadataProvider.Tmdb, "9100");
             await movie.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None);
             await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [movie.Id]), CancellationToken.None);
-            _factory.Arr.Titles = q => new ArrTitleInfo(q.Service, 1, "T", "English");
-            _factory.Releases.Lookup = """{"items":[]}""";
+            _factory.Grab.Titles = q => new GrabTitleInfo(1, q.Kind, "T", "english");
             return (movie.Id, file);
         }
     }

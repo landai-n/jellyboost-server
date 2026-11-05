@@ -193,7 +193,7 @@ public sealed class ArchiveTests : ArchiveTestBase, IClassFixture<ArchiveFactory
             await Archive.ArchiveFileAsync(new ArchiveFileRequest(ep.Path, sw.Root, [ep.Id], sw.SeriesId, ep.SeasonId), CancellationToken.None);
         }
 
-        // Sonarr (or the user) deletes the now-empty season folder, marker included
+        // jellyboost-grab (or the user) deletes the now-empty season folder, marker included
         Directory.Delete(Path.GetDirectoryName(sw.Season1[0].Path)!, true);
         var seasonId = sw.Season1[0].SeasonId;
         await ScanAsync();

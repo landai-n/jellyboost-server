@@ -9,7 +9,7 @@ namespace Jellyboost.Archive;
 /// <summary>
 /// The mover as a hosted service: crash recovery at startup, then two loops. The job loop runs one file move at a time,
 /// highest priority first. The maintenance loop drains finished swaps, runs the deferred LTS deletes while the disk is
-/// awake, retries skipped arr work and sweeps leaked readers; it never waits behind a long copy.
+/// awake, retries skipped jellyboost-grab work and sweeps leaked readers; it never waits behind a long copy.
 /// </summary>
 public sealed class ArchiveWorker : BackgroundService
 {
@@ -113,7 +113,7 @@ public sealed class ArchiveWorker : BackgroundService
         }
     }
 
-    /// <summary>Runs one maintenance pass: drains, deferred deletes, stale inventory rows, arr retries, leak sweep. Callable by tests.</summary>
+    /// <summary>Runs one maintenance pass: drains, deferred deletes, stale inventory rows, jellyboost-grab retries, leak sweep. Callable by tests.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     public async Task MaintenanceAsync(CancellationToken cancellationToken)
@@ -123,8 +123,8 @@ public sealed class ArchiveWorker : BackgroundService
         {
             await _mover.DrainPendingAsync().ConfigureAwait(false);
             await _mover.RunDeferredDeletesAsync(cancellationToken).ConfigureAwait(false);
-            await _reconciler.RunIfDueAsync(cancellationToken).ConfigureAwait(false); // before the arr retries: a dead row has nothing to re-monitor
-            await _mover.ReconcileArrAsync(cancellationToken).ConfigureAwait(false);
+            await _reconciler.RunIfDueAsync(cancellationToken).ConfigureAwait(false); // before the jellyboost-grab retries: a dead row has nothing to re-monitor
+            await _mover.ReconcileGrabAsync(cancellationToken).ConfigureAwait(false);
             SweepLeakedReaders();
         }
         finally

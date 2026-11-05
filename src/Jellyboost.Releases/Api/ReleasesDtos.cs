@@ -31,8 +31,8 @@ public class JellyboostReleasesWalk
 /// <summary>The tier of one movie or episode file.</summary>
 public class JellyboostReleasesTier
 {
-    /// <summary>Gets or sets radarr or sonarr.</summary>
-    public string App { get; set; } = string.Empty;
+    /// <summary>Gets or sets movie or series.</summary>
+    public string Kind { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the title (series, season and episode for an episode).</summary>
     public string? Title { get; set; }
@@ -52,7 +52,7 @@ public class JellyboostReleasesTier
     /// <summary>Gets or sets when that snapshot was taken.</summary>
     public DateTimeOffset? SnapshotAt { get; set; }
 
-    /// <summary>Gets or sets a value indicating whether the tier was worked out by Jellyboost from the tracks of the file (arr-releases does not track it).</summary>
+    /// <summary>Gets or sets a value indicating whether the tier was worked out by Jellyboost from the tracks of the file (jellyboost-grab does not track it).</summary>
     public bool Measured { get; set; }
 
     /// <summary>Gets or sets the latest search for a better version.</summary>
@@ -62,7 +62,7 @@ public class JellyboostReleasesTier
 /// <summary>Counts over the files of an item.</summary>
 public class JellyboostReleasesSummary
 {
-    /// <summary>Gets or sets how many files arr-releases (or an archive snapshot) knows.</summary>
+    /// <summary>Gets or sets how many files jellyboost-grab (or an archive snapshot) knows.</summary>
     public int Known { get; set; }
 
     /// <summary>Gets or sets how many of them have no measured tier.</summary>
@@ -81,7 +81,7 @@ public class JellyboostReleasesSummary
     public Dictionary<string, int> ByTier { get; set; } = new();
 }
 
-/// <summary>What arr-releases says about the quality tier of an item (movie, episode, season or series).</summary>
+/// <summary>What jellyboost-grab says about the quality tier of an item (movie, episode, season or series).</summary>
 public class JellyboostReleasesItem
 {
     /// <summary>Gets or sets the library item.</summary>
@@ -93,7 +93,7 @@ public class JellyboostReleasesItem
     /// <summary>Gets or sets how many of them are on the archive disk right now.</summary>
     public int ArchivedCount { get; set; }
 
-    /// <summary>Gets or sets live (arr-releases answered), snapshot (only the archive's record is left), measured (worked out from the tracks of the files) or none (nothing known).</summary>
+    /// <summary>Gets or sets live (jellyboost-grab answered), snapshot (only the archive's record is left), measured (worked out from the tracks of the files) or none (nothing known).</summary>
     public string Source { get; set; } = "none";
 
     /// <summary>Gets or sets the tier ladder of the title: standard or french. The tier numbers mean different things on each.</summary>
@@ -115,7 +115,7 @@ public class JellyboostReleasesItem
 /// <summary>A search that has been asked for and is getting its files ready; it starts by itself.</summary>
 public class JellyboostReleasesPreparing
 {
-    /// <summary>Gets or sets restoring (the files are being brought back to the library disk) or waiting-for-arr (they are back; Radarr or Sonarr must pick them up).</summary>
+    /// <summary>Gets or sets restoring (the files are being brought back to the library disk) or waiting-for-grab (they are back; jellyboost-grab must measure them again).</summary>
     public string Phase { get; set; } = string.Empty;
 
     /// <summary>Gets or sets how many files the item has.</summary>
@@ -134,6 +134,9 @@ public class JellyboostReleasesSearchResult
     /// <summary>Gets or sets how many were already running.</summary>
     public int AlreadyRunning { get; set; }
 
+    /// <summary>Gets or sets how many searches found nothing better.</summary>
+    public int NothingBetter { get; set; }
+
     /// <summary>Gets or sets the item as it is now.</summary>
     public JellyboostReleasesItem Item { get; set; } = new();
 }
@@ -148,20 +151,20 @@ public class JellyboostReleasesCancelResult
 /// <summary>Result of "Out of sync".</summary>
 public class JellyboostReleasesRevertResult
 {
-    /// <summary>Gets or sets what was put back: subs (the added subtitle file was deleted) or dub (the file from before the merge is being put back).</summary>
+    /// <summary>Gets or sets what was put back: the file from before a merge, labelled with the kind the player named (subs, dub) or file.</summary>
     public IReadOnlyList<JellyboostReleasesReverted> Reverted { get; set; } = [];
 }
 
 /// <summary>One thing "Out of sync" put back.</summary>
 public class JellyboostReleasesReverted
 {
-    /// <summary>Gets or sets subs or dub.</summary>
+    /// <summary>Gets or sets subs or dub as the player named it, or file.</summary>
     public string Kind { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the language (english, french).</summary>
+    /// <summary>Gets or sets the language; null (jellyboost-grab does not say which track a merge added).</summary>
     public string? Language { get; set; }
 
-    /// <summary>Gets or sets reverted, reverting, no-backup or dry-run.</summary>
+    /// <summary>Gets or sets reverted.</summary>
     public string Status { get; set; } = string.Empty;
 }
 

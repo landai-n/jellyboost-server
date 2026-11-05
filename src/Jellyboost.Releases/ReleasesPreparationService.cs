@@ -1,7 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Jellyboost.Archive;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
+using Jellyboost.Grab;
 using Jellyboost.Data;
 using Jellyboost.Data.Entities;
 using MediaBrowser.Controller.Library;
@@ -14,15 +15,15 @@ namespace Jellyboost.Releases;
 /// <summary>
 /// Runs the pending searches (<c>ReleasesPendingSearches</c>): "search for a better version" on a title whose files are on the
 /// archive disk. The files are restored through the archive's own queue (manual origin, so the policy's idle rule does not move
-/// them back at once); the mover re-monitors the title in the arr and rescans it when it restores a file. Once every file is back
-/// on the library disk this service makes sure the arr imports it (one rescan of the title) and polls arr-releases, with a growing
-/// delay and a timeout, until it knows the files. Then the walk starts, with library (STS) paths only. Nothing here reads or names
+/// them back at once); the mover has jellyboost-grab measure the title again and want it again when it restores a file. Once every
+/// file is back on the library disk this service asks jellyboost-grab to rescan the title (again, not more often than the gap) and
+/// polls it, with a growing delay and a timeout, until it knows the files. Then the search starts, with library (STS) paths only. Nothing here reads or names
 /// an archive path: the only access to the archive disk is the mover's.
 /// </summary>
 public sealed class ReleasesPreparationService : BackgroundService, IReleasesPreparation
 {
     private readonly ConcurrentDictionary<Guid, ReleasesPendingSearch> _pending = new();
-    private readonly ConcurrentDictionary<Guid, (int Attempt, DateTime Next, DateTime LastReleasesRescan, bool ArrRescanned)> _waiting = new();
+    private readonly ConcurrentDictionary<Guid, (int Attempt, DateTime Next, DateTime LastRescan)> _waiting = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
     private readonly JellyboostDatabase _database;
@@ -35,15 +36,14 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
     private readonly ArchiveWorker _worker;
     private readonly ReleasesPreparationOptions _options;
     private readonly ILogger<ReleasesPreparationService> _logger;
-    private readonly IArrArchiveClient? _arr;
-    private readonly ArrPathMapper? _paths;
+    private readonly IGrabArchiveClient? _grab;
     private readonly TimeProvider _time;
     private volatile bool _loaded;
 
     /// <summary>Initializes a new instance of the <see cref="ReleasesPreparationService"/> class.</summary>
     /// <param name="database">The Jellyboost database.</param>
     /// <param name="files">The file source.</param>
-    /// <param name="client">The arr-releases client.</param>
+    /// <param name="client">The jellyboost-grab client, in the terms of this feature.</param>
     /// <param name="library">The library.</param>
     /// <param name="planner">The archive planner (queues the restores).</param>
     /// <param name="store">The archive job store.</param>
@@ -51,8 +51,7 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
     /// <param name="worker">The archive worker (startup recovery).</param>
     /// <param name="options">The timing.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="arr">The Radarr/Sonarr client, when registered.</param>
-    /// <param name="paths">The path mapper, when registered.</param>
+    /// <param name="grab">The jellyboost-grab archive client (rescans a title), when registered.</param>
     /// <param name="time">The clock.</param>
     public ReleasesPreparationService(
         JellyboostDatabase database,
@@ -65,8 +64,7 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
         ArchiveWorker worker,
         ReleasesPreparationOptions options,
         ILogger<ReleasesPreparationService> logger,
-        IArrArchiveClient? arr = null,
-        ArrPathMapper? paths = null,
+        IGrabArchiveClient? grab = null,
         TimeProvider? time = null)
     {
         _database = database;
@@ -79,8 +77,7 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
         _worker = worker;
         _options = options;
         _logger = logger;
-        _arr = arr;
-        _paths = paths;
+        _grab = grab;
         _time = time ?? TimeProvider.System;
         _store.Changed += Wake;
     }
@@ -251,15 +248,15 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
         }
 
         var now = _time.GetUtcNow().UtcDateTime;
-        if (row.Phase != ReleasesPendingSearch.PhaseWaitingForArr)
+        if (row.Phase != ReleasesPendingSearch.PhaseWaitingForGrab)
         {
-            row.Phase = ReleasesPendingSearch.PhaseWaitingForArr;
+            row.Phase = ReleasesPendingSearch.PhaseWaitingForGrab;
             row.WaitingSince = now;
             row.UpdatedAt = now;
             await SaveAsync(row, ct).ConfigureAwait(false);
         }
 
-        var state = _waiting.GetOrAdd(row.ItemId, (0, now, DateTime.MinValue, false));
+        var state = _waiting.GetOrAdd(row.ItemId, (0, now, DateTime.MinValue));
         if (now < state.Next)
         {
             return;
@@ -271,14 +268,14 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
         {
             live = await _client.LookupAsync(paths, ct).ConfigureAwait(false);
         }
-        catch (ReleasesException e) when (e.Failure != ReleasesFailure.NotConfigured)
+        catch (GrabException e) when (e.Failure != GrabFailure.NotConfigured)
         {
-            _logger.LogInformation("arr-releases cannot be asked yet for {Item}: {Reason}", row.ItemId, e.Message);
+            _logger.LogInformation("jellyboost-grab cannot be asked yet for {Item}: {Reason}", row.ItemId, e.Message);
             live = [];
         }
 
-        var ready = ReleasesCoverage.Covered(files, live, _paths).All(c => c);
-        var timedOut = now - (row.WaitingSince ?? now) >= _options.ArrTimeout;
+        var ready = ReleasesCoverage.Covered(files, live).All(c => c);
+        var timedOut = now - (row.WaitingSince ?? now) >= _options.GrabTimeout;
         if (ready || (timedOut && live.Count > 0))
         {
             if (!_pending.ContainsKey(row.ItemId))
@@ -288,40 +285,38 @@ public sealed class ReleasesPreparationService : BackgroundService, IReleasesPre
 
             try
             {
-                var tickets = await _client.StartWalksAsync(paths, ct).ConfigureAwait(false);
-                _logger.LogInformation("Search for a better version of {Item} started: {Walks} walk(s){Late}", row.ItemId, tickets.Count, ready ? string.Empty : " (not every file known by arr-releases)");
+                var summary = await _client.StartSearchesAsync(paths, ct).ConfigureAwait(false);
+                _logger.LogInformation("Search for a better version of {Item} started: {Started} download(s), {Running} already running{Late}", row.ItemId, summary.Started, summary.AlreadyRunning, ready ? string.Empty : " (not every file known by jellyboost-grab)");
                 await DropAsync(row, null, ct).ConfigureAwait(false);
                 return;
             }
-            catch (ReleasesException e) when (e.Failure is ReleasesFailure.NotFound or ReleasesFailure.Unreachable && !timedOut)
+            catch (GrabException e) when (e.Failure is GrabFailure.NotFound or GrabFailure.Unreachable && !timedOut)
             {
-                _logger.LogInformation("arr-releases cannot walk {Item} yet: {Reason}", row.ItemId, e.Message);
+                _logger.LogInformation("jellyboost-grab cannot search {Item} yet: {Reason}", row.ItemId, e.Message);
             }
         }
 
         if (timedOut)
         {
-            await DropAsync(row, "arr-releases does not know the restored files after " + _options.ArrTimeout, ct).ConfigureAwait(false);
+            await DropAsync(row, "jellyboost-grab does not know the restored files after " + _options.GrabTimeout, ct).ConfigureAwait(false);
             return;
         }
 
-        // the mover asked the arr to rescan when it restored a file that had an arr snapshot; a title migrated from elsewhere has none, so ask once here
-        if (!state.ArrRescanned && _arr is not null && ReleasesTitleQuery.For(_library, files[0]) is { } title)
+        // the mover asked for a rescan when it restored a file that had a snapshot; a title migrated from elsewhere has none, and
+        // jellyboost-grab only reads the library now and then: ask it to, not more often than the gap
+        var lastRescan = state.LastRescan;
+        if (now - lastRescan >= _options.RescanGap)
         {
-            await _arr.RescanTitleAsync(title.Query, ct).ConfigureAwait(false);
-            state = state with { ArrRescanned = true };
-        }
+            if (_grab is not null && ReleasesTitleQuery.For(_library, files[0]) is { } title)
+            {
+                await _grab.RescanTitleAsync(title.Query, ct).ConfigureAwait(false);
+            }
 
-        // arr-releases only rereads the arrs now and then: ask it to, not more often than the gap
-        var lastRescan = state.LastReleasesRescan;
-        if (now - lastRescan >= _options.ReleasesRescanGap)
-        {
-            await _client.RescanAsync(ct).ConfigureAwait(false);
             lastRescan = now;
         }
 
         var delay = TimeSpan.FromTicks(Math.Min(_options.PollMax.Ticks, _options.PollInitial.Ticks << Math.Min(state.Attempt, 20)));
-        _waiting[row.ItemId] = (state.Attempt + 1, now + delay, lastRescan, state.ArrRescanned);
+        _waiting[row.ItemId] = (state.Attempt + 1, now + delay, lastRescan);
     }
 
     private async Task StepRestoringAsync(ReleasesPendingSearch row, List<ReleasesFile> archived, CancellationToken ct)

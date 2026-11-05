@@ -33,6 +33,9 @@ jobs:
           echo "web_ref=$(tr -d '[:space:]' < jellyboost/web.ref)" >> "$GITHUB_OUTPUT"
           upstream=$(tr -d '[:space:]' < jellyboost/upstream.ref)
           echo "jellyfin_version=${upstream#v}" >> "$GITHUB_OUTPUT"
+          # jellyboost/grab.ref: two lines, version=<semver> and commit=<sha> of landai-n/jellyboost-grab; commit=unset skips the contract check
+          grab_commit=$(sed -n 's/^commit=//p' jellyboost/grab.ref | tr -d '[:space:]')
+          echo "grab_commit=${grab_commit:-unset}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout jellyboost-web
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +45,25 @@ jobs:
           token: ${{ secrets.JB_WEB_REPO_TOKEN }}
           path: web
           persist-credentials: false
+
+      # The contract with jellyboost-grab: its examples (contract/*.json at the pinned commit) must read into the models of
+      # GrabClient. Skipped while grab.ref says commit=unset.
+      - name: Checkout jellyboost-grab (contract examples)
+        if: ${{ steps.refs.outputs.grab_commit != 'unset' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: landai-n/jellyboost-grab
+          ref: ${{ steps.refs.outputs.grab_commit }}
+          token: ${{ secrets.JB_WEB_REPO_TOKEN }}
+          path: grab
+          persist-credentials: false
+          sparse-checkout: contract
+
+      - name: Contract tests (jellyboost-grab)
+        if: ${{ steps.refs.outputs.grab_commit != 'unset' }}
+        run: |
+          docker run --rm -v "$PWD":/src -v "$PWD/grab/contract":/contract:ro -e JELLYBOOST_GRAB_CONTRACT_DIR=/contract \
+            -w /src mcr.microsoft.com/dotnet/sdk:9.0 dotnet test tests/Jellyboost.Services.Tests -c Release --filter "FullyQualifiedName~ContractTests"
 
       - name: Prepare web build context
         run: rm -rf web/.git

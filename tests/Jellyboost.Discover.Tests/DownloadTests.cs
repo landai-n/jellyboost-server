@@ -1,96 +1,100 @@
 using Jellyboost.Discover.Feeds;
-using Jellyboost.Discover.Arr;
+using Jellyboost.Discover.Grab;
+using Jellyboost.Grab;
 using Xunit;
 
 namespace Jellyboost.Discover.Tests;
 
 public class DownloadTests
 {
-    private static ArrQueueItem Ep(string id, int season, int episode, string status, long size, long left, DateTime? eta = null) => new()
+    private static GrabQueueItem Pack(int id, int season, int[] episodes, string state, long size, long left, double? eta = null) => new()
     {
-        DownloadId = id,
-        Title = "pack " + id,
-        Status = status,
-        Size = size,
-        SizeLeft = left,
-        EstimatedCompletionTime = eta,
-        Episode = new ArrEpisode { SeasonNumber = season, EpisodeNumber = episode },
+        Download = new GrabDownload { Id = id, Title = "pack " + id, State = state, Size = size, SizeLeft = left, Eta = eta },
+        Episodes = episodes.Select(e => (season, e)).ToList(),
     };
 
     [Fact]
-    public void NothingQueued()
+    public void NothingDownloading()
     {
         Assert.Null(DownloadSummary.From(null));
-        Assert.Null(DownloadSummary.From(new List<ArrQueueItem>()));
+        Assert.Null(DownloadSummary.From(new List<GrabQueueItem>()));
     }
 
     [Fact]
     public void Movie()
     {
-        var eta = new DateTime(2026, 11, 2, 13, 4, 12, DateTimeKind.Utc);
-        var d = DownloadSummary.From(new List<ArrQueueItem>
+        var d = DownloadSummary.From(new List<GrabQueueItem>
         {
-            new() { DownloadId = "A", Title = "Animals.mkv", Status = "downloading", Size = 1000, SizeLeft = 250, EstimatedCompletionTime = eta },
+            new() { Download = new GrabDownload { Id = 1, Title = "Animals.mkv", State = "downloading", Size = 1000, SizeLeft = 250, Eta = 600 } },
         })!;
 
         Assert.Equal("downloading", d.Status);
         Assert.Equal(0.75, d.Progress, 3);
-        Assert.Equal(eta, d.Eta);
+        Assert.InRange(d.Eta!.Value, DateTime.UtcNow.AddSeconds(590), DateTime.UtcNow.AddSeconds(610));
         Assert.Equal(0, d.Episodes);
         Assert.Single(d.Entries);
     }
 
     [Fact]
-    public void SeasonPacksAreCountedOnceAndSummed()
+    public void SeasonPacksAreOneEntryAndSummed()
     {
-        var soon = new DateTime(2026, 11, 2, 12, 0, 0, DateTimeKind.Utc);
-        var later = soon.AddHours(2);
-        var d = DownloadSummary.From(new List<ArrQueueItem>
+        var d = DownloadSummary.From(new List<GrabQueueItem>
         {
-                // S2 pack, paused: its stale ETA must be ignored
-                Ep("B", 2, 1, "paused", 3000, 3000, soon.AddDays(-1)),
-                Ep("B", 2, 2, "paused", 3000, 3000, soon.AddDays(-1)),
-                // S1 pack, downloading
-                Ep("A", 1, 1, "downloading", 1000, 500, soon),
-                Ep("A", 1, 2, "downloading", 1000, 500, soon),
-                Ep("A", 1, 3, "downloading", 1000, 500, soon),
-                Ep("C", 1, 1, "Downloading", 1000, 0, later),
+            // S2 pack, queued: a stale ETA must be ignored
+            Pack(2, 2, [1, 2], "queued", 3000, 3000, 86_400),
+            // S1 pack, downloading
+            Pack(1, 1, [1, 2, 3], "downloading", 3000, 1500, 3600),
+            // a single S1 episode that is done, waiting to be imported
+            Pack(3, 1, [4], "completed", 1000, 0, 7200),
         })!;
 
         Assert.Equal(3, d.Entries.Count);
         Assert.Equal(new[] { 1, 1, 2 }, d.Entries.Select(e => e.Seasons.Single()));
-        Assert.Equal(new[] { 3, 1, 2 }, d.Entries.Select(e => e.Episodes)); // A (S1), C (S1), B (S2)
+        Assert.Equal(new[] { 3, 1, 2 }, d.Entries.Select(e => e.Episodes)); // pack 1 (S1), pack 3 (S1), pack 2 (S2)
         Assert.Equal("downloading", d.Status);
-        Assert.Equal(5000, d.Size);
-        Assert.Equal(3500, d.SizeLeft);
-        Assert.Equal(0.3, d.Progress, 3);
-        Assert.Equal(later, d.Eta);
+        Assert.Equal(7000, d.Size);
+        Assert.Equal(4500, d.SizeLeft);
+        Assert.Equal(1 - (4500d / 7000), d.Progress, 3);
         Assert.Equal(new[] { 1, 2 }, d.Seasons);
-        Assert.Null(d.Entries.Single(e => e.Status == "paused").Eta);
+        Assert.Equal(6, d.Episodes);
+        Assert.Null(d.Entries.Single(e => e.Status == "queued").Eta);
+        Assert.Null(d.Entries.Single(e => e.Status == "completed").Eta); // only a download that is going has an end
     }
 
+    [Theory]
+    [InlineData("queued", "queued")]
+    [InlineData("downloading", "downloading")]
+    [InlineData("completed", "completed")]
+    [InlineData("importing", "completed")]
+    [InlineData("failed", "failed")]
+    [InlineData("rejected", "failed")]
+    [InlineData("", "queued")]
+    public void TheStatusOfADownloadIsOneTheUiKnows(string state, string expected)
+        => Assert.Equal(expected, DownloadSummary.StatusOf(new GrabQueueItem { Download = new GrabDownload { State = state } }));
+
     [Fact]
-    public void StuckDownloadsAreWarnings()
+    public void WithoutSizesTheProgressIsThePercentage()
     {
-        Assert.Equal("warning", DownloadSummary.StatusOf(new ArrQueueItem { Status = "downloading", TrackedDownloadStatus = "warning" }));
-        Assert.Equal("failed", DownloadSummary.StatusOf(new ArrQueueItem { Status = "failed", TrackedDownloadStatus = "error" }));
-        Assert.Equal("queued", DownloadSummary.StatusOf(new ArrQueueItem { TrackedDownloadStatus = "ok" }));
+        var d = DownloadSummary.From(new List<GrabQueueItem> { new() { Download = new GrabDownload { Id = 1, State = "downloading", Progress = 40 } } })!;
+
+        Assert.Equal(0.4, d.Progress, 3);
+        Assert.Equal(0, d.Size);
     }
 
     [Fact]
     public void OverlayAttachesDownloads()
     {
-        var arr = new Dictionary<string, ArrMedia>
+        var grab = new Dictionary<string, GrabMedia>
         {
-            ["movie:1"] = new() { Monitored = true, Queue = new() { new() { DownloadId = "x", Status = "queued", Size = 10, SizeLeft = 10 } } },
-            ["movie:2"] = new() { Monitored = true },
+            ["movie:1"] = new() { Wanted = true, Queue = new() { new() { Download = new GrabDownload { Id = 1, State = "queued", Size = 10, SizeLeft = 10 } } } },
+            ["movie:2"] = new() { Wanted = true },
         };
         var input = new[]
         {
             new JellyboostDiscoverItem { MediaType = "movie", TmdbId = 1, Download = null },
             new JellyboostDiscoverItem { MediaType = "movie", TmdbId = 2, Download = new JellyboostDiscoverDownloadInfo() }, // stale, from a cached list
         };
-        var r = StatusOverlay.Apply(input, arr, new Dictionary<string, string>());
+        var r = StatusOverlay.Apply(input, grab, new Dictionary<string, string>());
 
         Assert.Equal("queued", r[0].Download!.Status);
         Assert.Equal(0, r[0].Download!.Progress);

@@ -1,12 +1,13 @@
 using System.Net;
 using System.Net.Mime;
 using System.Text.Json.Serialization;
-using Jellyboost.Discover.Arr;
 using Jellyboost.Discover.Clients;
+using Jellyboost.Discover.Grab;
 using Jellyboost.Discover.Feeds;
 using Jellyboost.Discover.Configuration;
 using Jellyboost.Discover.Live;
 using Jellyboost.Discover.Tmdb;
+using Jellyboost.Grab;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
@@ -27,10 +28,12 @@ public class JellyboostDiscoverRequestBody
 /// <summary>Connection settings typed in the config page (not saved yet).</summary>
 public class JellyboostDiscoverTestBody
 {
-    /// <summary>Radarr/Sonarr only.</summary>
+    /// <summary>jellyboost-grab only.</summary>
     [JsonPropertyName("url")] public string Url { get; set; } = string.Empty;
-    /// <summary>Radarr/Sonarr API key, or the TMDB token.</summary>
+    /// <summary>jellyboost-grab token, or the TMDB token.</summary>
     [JsonPropertyName("apiKey")] public string ApiKey { get; set; } = string.Empty;
+    /// <summary>jellyboost-grab only: a file holding the token, read by the server (preferred to <see cref="ApiKey"/> when it exists).</summary>
+    [JsonPropertyName("tokenFile")] public string TokenFile { get; set; } = string.Empty;
 }
 
 public class JellyboostDiscoverMessageResponse
@@ -264,7 +267,7 @@ public class DiscoverController : ControllerBase
         }
     }
 
-    /// <summary>Asks Radarr/Sonarr to search again for a wanted title that was not found (series: the given seasons, none = all).</summary>
+    /// <summary>Asks jellyboost-grab to search again for a wanted title that was not found (series: the given seasons, none = all).</summary>
     [HttpPost("Search", Name = "SearchDiscoverAgain")]
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverMessageResponse>> SearchAgain([FromBody] JellyboostDiscoverRequestBody body, CancellationToken ct)
@@ -307,7 +310,7 @@ public class DiscoverController : ControllerBase
         };
     }
 
-    /// <summary>Config page "Test": TMDB, Radarr or Sonarr, with the values typed in the form (not yet saved).</summary>
+    /// <summary>Config page "Test": TMDB or jellyboost-grab, with the values typed in the form (not yet saved).</summary>
     [HttpPost("Test/{service}", Name = "TestDiscoverService")]
     [Authorize(Policy = Policies.RequiresElevation)]
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
@@ -322,13 +325,24 @@ public class DiscoverController : ControllerBase
                 return new JellyboostDiscoverMessageResponse { Message = "Connected to TMDB" };
             }
 
-            if (ArrFor(service, body) is not { } arr)
+            if (service != "grab")
             {
                 return NotFound();
             }
 
-            var status = await arr.TestAsync(ct).ConfigureAwait(false);
-            return new JellyboostDiscoverMessageResponse { Message = $"Connected to {status.AppName ?? arr.Kind.ToString()} {status.Version}" };
+            var grab = new GrabClient(
+                _httpFactory,
+                new GrabConnectionProvider(() => new JellyboostGrabConfiguration { Url = body.Url, TokenFile = body.TokenFile, Token = body.ApiKey }, _ => null, _loggerFactory.CreateLogger<GrabConnectionProvider>()),
+                _loggerFactory.CreateLogger<GrabClient>());
+            var health = await grab.GetHealthAsync(ct).ConfigureAwait(false);
+
+            // /health needs no token: a call that does is what tells a wrong one
+            await grab.GetDownloadsAsync(true, null, ct).ConfigureAwait(false);
+            return new JellyboostDiscoverMessageResponse { Message = $"Connected to jellyboost-grab ({health.Titles} titles{(health.DryRun ? ", dry run" : string.Empty)})" };
+        }
+        catch (GrabException e)
+        {
+            return Error(GrabLibrary.ServiceExceptionOf(e));
         }
         catch (ServiceException e)
         {
@@ -338,43 +352,5 @@ public class DiscoverController : ControllerBase
         {
             return BadRequest(new JellyboostDiscoverMessageResponse { Message = "Invalid URL" });
         }
-    }
-
-    /// <summary>Quality profiles and root folders of Radarr or Sonarr, for the config page dropdowns.</summary>
-    [HttpPost("Arr/{service}/Options", Name = "GetDiscoverArrOptions")]
-    [Authorize(Policy = Policies.RequiresElevation)]
-    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
-    public async Task<ActionResult<JellyboostDiscoverArrOptions>> JellyboostDiscoverArrOptions([FromRoute] string service, [FromBody] JellyboostDiscoverTestBody body, CancellationToken ct)
-    {
-        if (ArrFor(service, body) is not { } arr)
-        {
-            return NotFound();
-        }
-
-        try
-        {
-            return await arr.GetOptionsAsync(ct).ConfigureAwait(false);
-        }
-        catch (ServiceException e)
-        {
-            return Error(e);
-        }
-        catch (Exception e) when (e is UriFormatException or InvalidOperationException)
-        {
-            return BadRequest(new JellyboostDiscoverMessageResponse { Message = "Invalid URL" });
-        }
-    }
-
-    private ArrClient? ArrFor(string service, JellyboostDiscoverTestBody body)
-    {
-        var kind = service switch
-        {
-            "radarr" => ArrKind.Radarr,
-            "sonarr" => ArrKind.Sonarr,
-            _ => (ArrKind?)null,
-        };
-        return kind is null
-            ? null
-            : new ArrClient(kind.Value, _httpFactory, () => new ArrInstanceOptions { Url = body.Url, ApiKey = body.ApiKey }, _loggerFactory.CreateLogger<ArrClient>());
     }
 }

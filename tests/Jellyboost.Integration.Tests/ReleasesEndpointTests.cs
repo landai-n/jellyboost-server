@@ -3,9 +3,11 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Jellyboost.Archive;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data.Entities;
 using Jellyboost.Discover.Configuration;
+using Jellyboost.Grab;
+using Jellyboost.Grab.Tests;
 using Jellyboost.Releases;
 using Jellyfin.Server.Integration.Tests;
 using MediaBrowser.Common.Configuration;
@@ -17,69 +19,7 @@ using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
-/// <summary>A scriptable arr-releases: records every request, answers like service/arr_releases/api.py.</summary>
-public sealed class FakeArrReleases : HttpMessageHandler
-{
-    public const string Token = "integration-token";
-
-    private readonly object _gate = new();
-    private readonly List<(string Route, string? Auth, string Body)> _requests = [];
-
-    public IReadOnlyList<(string Route, string? Auth, string Body)> Requests
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _requests.ToArray();
-            }
-        }
-    }
-
-    /// <summary>Gets or sets the answer to POST /lookup.</summary>
-    public string Lookup { get; set; } = """{"items":[]}""";
-
-    /// <summary>Gets or sets an answer computed from the request body; takes precedence over <see cref="Lookup"/>.</summary>
-    public Func<string, string>? LookupFor { get; set; }
-
-    /// <summary>Gets or sets a value indicating whether the service is unreachable.</summary>
-    public bool Down { get; set; }
-
-    public void Reset()
-    {
-        lock (_gate)
-        {
-            _requests.Clear();
-        }
-    }
-
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-        var route = request.Method.Method + " " + request.RequestUri!.AbsolutePath;
-        lock (_gate)
-        {
-            _requests.Add((route, request.Headers.Authorization?.ToString(), body));
-        }
-
-        if (Down)
-        {
-            throw new HttpRequestException("down");
-        }
-
-        var (status, text) = route switch
-        {
-            _ when request.Headers.Authorization?.ToString() != "Bearer " + Token => (HttpStatusCode.Unauthorized, """{"error":"unauthorized"}"""),
-            "POST /lookup" => (HttpStatusCode.OK, LookupFor?.Invoke(body) ?? Lookup),
-            "POST /rescan" => (HttpStatusCode.Accepted, """{"queued":true}"""),
-            "POST /walks" => (HttpStatusCode.Created, """{"walks":[{"id":42,"app":"radarr","itemId":5,"created":true}]}"""),
-            _ => (HttpStatusCode.NotFound, """{"error":"not found"}"""),
-        };
-        return new HttpResponseMessage(status) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
-    }
-}
-
-/// <summary>The archive test server with arr-releases replaced by <see cref="FakeArrReleases"/>.</summary>
+/// <summary>The archive test server with jellyboost-grab replaced by <see cref="FakeGrab"/>.</summary>
 public sealed class ReleasesFactory : ArchiveFactory
 {
     public ReleasesFactory()
@@ -91,7 +31,8 @@ public sealed class ReleasesFactory : ArchiveFactory
     {
     }
 
-    public FakeArrReleases Releases { get; } = new();
+    /// <summary>Gets the jellyboost-grab service, answering over HTTP like the real one.</summary>
+    public FakeGrab Fake { get; } = new();
 
     /// <summary>Gets the timing of the preparation worker: quick, so the tests do not wait for the production delays.</summary>
     public ReleasesPreparationOptions Preparation { get; } = new()
@@ -99,8 +40,8 @@ public sealed class ReleasesFactory : ArchiveFactory
         Tick = TimeSpan.FromMilliseconds(100),
         PollInitial = TimeSpan.FromMilliseconds(50),
         PollMax = TimeSpan.FromMilliseconds(200),
-        ReleasesRescanGap = TimeSpan.FromMilliseconds(100),
-        ArrTimeout = TimeSpan.FromSeconds(60),
+        RescanGap = TimeSpan.FromMilliseconds(100),
+        GrabTimeout = TimeSpan.FromSeconds(60),
     };
 
     public bool Configured { get; set; } = true;
@@ -110,19 +51,19 @@ public sealed class ReleasesFactory : ArchiveFactory
         base.ConfigureWebHost(builder);
         builder.ConfigureServices(services =>
         {
-            services.AddSingleton<IReleasesConnectionProvider>(new TestConnection(this));
+            services.AddSingleton<IGrabConnectionProvider>(new TestConnection(this));
             services.AddSingleton(Preparation);
-            services.AddHttpClient(ReleasesClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Releases);
+            services.AddHttpClient(GrabClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Fake);
         });
     }
 
-    private sealed class TestConnection : IReleasesConnectionProvider
+    private sealed class TestConnection : IGrabConnectionProvider
     {
         private readonly ReleasesFactory _factory;
 
         public TestConnection(ReleasesFactory factory) => _factory = factory;
 
-        public ReleasesConnection? Get() => _factory.Configured ? new ReleasesConnection(new Uri("http://arr-releases.test/"), FakeArrReleases.Token) : null;
+        public GrabConnection? Get() => _factory.Configured ? new GrabConnection(FakeGrab.Url, FakeGrab.Token) : null;
     }
 }
 
@@ -135,14 +76,19 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         : base(factory, output)
     {
         _r = factory;
-        _r.Releases.LookupFor = null;
-        _r.Releases.Down = false;
+        _r.Fake.Down = false;
+        _r.Fake.SearchOutcome = "downloading";
         _r.Configured = true;
         _f.Disk.FreeBytes = null;
     }
 
-    private static string Lookup(int tier, string? walk = null)
-        => $$"""{"items":[{"app":"radarr","id":5,"title":"M","originalLanguage":"English","tier":{{tier}},"effectiveTier":{{tier}},"dub":{"status":"yes"},"walk":{{walk ?? "null"}}}]}""";
+    /// <summary>jellyboost-grab knows the movie at this path, at this tier.</summary>
+    private void Known(string path, int tier)
+    {
+        _r.Fake.Titles.Clear();
+        _r.Fake.Files.Clear();
+        _r.Fake.AddMovie(5, 9000, "M", path: path, tier: tier);
+    }
 
     private async Task<HttpClient> CamelClientAsync()
     {
@@ -176,15 +122,17 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         var row = await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
         Assert.StartsWith(_f.Lts, row.LtsPath, StringComparison.Ordinal);
         Assert.True(Inventory.IsArchivedItem(id));
-        var snapshot = new ArrSnapshot
+        var snapshot = new GrabSnapshot
         {
             Captured = true,
             CreatedAt = DateTimeOffset.UnixEpoch,
-            Tiers = [new ArrTier(file, "4", "T4", "4", "T4", "radarr", 5, JsonSerializer.Deserialize<JsonElement>("""{"title":"Archived"}"""))],
+            Title = new GrabTitleSnapshot(5, "movie", 9000, "Archived", true, [], []),
+            Tiers = [new GrabTier(file, 4, "T4", 5, null, 500, JsonSerializer.Deserialize<JsonElement>("""{"title":"Archived"}"""))],
         };
-        await Inventory.MutateAsync(row.FileId, r => r.ArrSnapshot = ArrSnapshotJson.Serialize(snapshot), CancellationToken.None);
-        _r.Releases.Lookup = """{"items":[]}"""; // the arr dropped the missing file: only the snapshot is left
-        _r.Releases.Reset();
+        await Inventory.MutateAsync(row.FileId, r => r.ArrSnapshot = GrabSnapshotJson.Serialize(snapshot), CancellationToken.None);
+        _r.Fake.Titles.Clear(); // jellyboost-grab does not know the missing file: only the snapshot is left
+        _r.Fake.Files.Clear();
+        _r.Fake.Reset();
         _f.Log.Reset();
         using var atime = new AtimeWatch(row.LtsPath, _f.Lts);
         var client = await CamelClientAsync();
@@ -197,26 +145,26 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         Assert.Equal("snapshot", json.RootElement.GetProperty("source").GetString());
         Assert.Equal(1, json.RootElement.GetProperty("archivedCount").GetInt32());
         Assert.Equal(4, json.RootElement.GetProperty("summary").GetProperty("worstTier").GetInt32());
-        var requests = _r.Releases.Requests;
+        var requests = _r.Fake.Requests;
         Assert.NotEmpty(requests);
         Assert.All(requests, r =>
         {
-            Assert.Equal("Bearer " + FakeArrReleases.Token, r.Auth);
+            Assert.Equal("Bearer " + FakeGrab.Token, r.Auth);
             Assert.Contains(file.Replace("\\", "\\\\", StringComparison.Ordinal), r.Body, StringComparison.Ordinal);
             Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal);
         });
-        Assert.DoesNotContain(FakeArrReleases.Token, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeGrab.Token, text, StringComparison.Ordinal);
         Assert.Empty(_f.Log.LtsHits);
         atime.AssertUntouched();
     }
 
     [Fact]
-    public async Task Search_OfAnArchivedMovie_RestoresItFirst_ThenStartsAWalkOnTheStsPath()
+    public async Task Search_OfAnArchivedMovie_RestoresItFirst_ThenSearchesOnTheStsPath()
     {
         var (lib, file, id) = await MovieAsync("Upgrade");
         var row = await Archive.ArchiveFileAsync(new ArchiveFileRequest(file, lib, [id]), CancellationToken.None);
-        _r.Releases.Lookup = Lookup(4);
-        _r.Releases.Reset();
+        Known(file, 4);
+        _r.Fake.Reset();
         var client = await CamelClientAsync();
 
         using var response = await client.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
@@ -226,21 +174,22 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         using var json = JsonDocument.Parse(text);
         Assert.Equal(1, json.RootElement.GetProperty("started").GetInt32());
         Assert.Equal("restoring", Phase(json.RootElement.GetProperty("item")));
-        await UntilAsync(() => _r.Releases.Requests.Any(r => r.Route == "POST /walks"), "the walk to start");
+        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start");
         Assert.False(Inventory.IsArchivedItem(id));
         Assert.True(File.Exists(file));
-        var walk = Assert.Single(_r.Releases.Requests, r => r.Route == "POST /walks");
-        Assert.Contains(Path.GetFileName(file), walk.Body, StringComparison.Ordinal);
-        Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
-        Assert.All(_r.Releases.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
+        var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/search");
+        Assert.Equal("""{"download":true}""", search.Body); // an upgrade
+        Assert.Contains(_r.Fake.Requests, r => r.Path == "/lookup" && r.Body.Contains(Path.GetFileName(file), StringComparison.Ordinal));
+        Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
+        Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
         await UntilAsync(async () => Phase(await GetJsonAsync(client, id)) is null, "the pending search to be gone");
     }
 
     [Fact]
     public async Task Search_AtBestTier_IsAConflict_AndUnknownItemIsNotFound()
     {
-        var (_, _, id) = await MovieAsync("Best");
-        _r.Releases.Lookup = Lookup(1);
+        var (_, file, id) = await MovieAsync("Best");
+        Known(file, 1);
         var client = await CamelClientAsync();
 
         using var best = await client.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
@@ -251,16 +200,16 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
     }
 
     [Fact]
-    public async Task ArrReleasesDownOrNotConfigured_Is503_WithAReason()
+    public async Task JellyboostGrabDownOrNotConfigured_Is503_WithAReason()
     {
         var (_, _, id) = await MovieAsync("Down");
         var client = await CamelClientAsync();
 
-        _r.Releases.Down = true;
+        _r.Fake.Down = true;
         using var down = await client.GetAsync($"/Jellyboost/Releases/{id}");
-        _r.Releases.Down = false;
+        _r.Fake.Down = false;
         _r.Configured = false;
-        _r.Releases.Reset();
+        _r.Fake.Reset();
         using var unconfigured = await client.GetAsync($"/Jellyboost/Releases/{id}");
         _r.Configured = true;
 
@@ -268,14 +217,14 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         Assert.Equal("unreachable", JsonDocument.Parse(await down.Content.ReadAsStringAsync()).RootElement.GetProperty("reason").GetString());
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unconfigured.StatusCode);
         Assert.Equal("not-configured", JsonDocument.Parse(await unconfigured.Content.ReadAsStringAsync()).RootElement.GetProperty("reason").GetString());
-        Assert.Empty(_r.Releases.Requests);
+        Assert.Empty(_r.Fake.Requests);
     }
 
     [Fact]
     public async Task Rights_AdminAndDiscoverRequestersOnly()
     {
-        var (_, _, id) = await MovieAsync("Rights");
-        _r.Releases.Lookup = Lookup(4);
+        var (_, file, id) = await MovieAsync("Rights");
+        Known(file, 4);
         var admin = await CamelClientAsync();
         var adminId = await UserIdAsync(admin);
 
@@ -306,12 +255,12 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
 
             // only the admin is listed: the viewer is out, the admin (also listed) is in
             discover.RequestUsers = [adminId.ToString("N")];
-            _r.Releases.Reset();
+            _r.Fake.Reset();
             using var denied = await viewer.GetAsync($"/Jellyboost/Releases/{id}");
             using var deniedSearch = await viewer.PostAsync($"/Jellyboost/Releases/{id}/Search", null);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, deniedSearch.StatusCode);
-            Assert.Empty(_r.Releases.Requests);
+            Assert.Empty(_r.Fake.Requests);
 
             // an admin is always in, listed or not
             discover.RequestUsers = ["00000000000000000000000000000001"];

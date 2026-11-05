@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
+  <!-- The service registry (services built around Jellyboost announce themselves in a shared folder) and the endpoints they call. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);SA0001;SA1402;SA1649;SA1201</NoWarn>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Jellyboost.Services</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\SharedVersion.cs" />
+    <!-- the version of jellyboost-grab this build was made for (the dashboard warns when another one runs) -->
+    <EmbeddedResource Include="..\..\jellyboost\grab.ref" LogicalName="grab.ref" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\MediaBrowser.Controller\MediaBrowser.Controller.csproj" />
+    <ProjectReference Include="..\..\MediaBrowser.Providers\MediaBrowser.Providers.csproj" />
+    <ProjectReference Include="..\Jellyboost.Languages\Jellyboost.Languages.csproj" />
+  </ItemGroup>
+
+</Project>

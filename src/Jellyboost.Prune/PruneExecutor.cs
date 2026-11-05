@@ -1,5 +1,5 @@
 using Jellyboost.Archive;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data.Entities;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -14,7 +14,7 @@ public enum PruneOutcomeKind
     /// <summary>The files are gone.</summary>
     Pruned,
 
-    /// <summary>Not done; try again at the next run (the arr is down, a file is moving).</summary>
+    /// <summary>Not done; try again at the next run (jellyboost-grab is down, a file is moving).</summary>
     Postponed,
 
     /// <summary>There was nothing left to delete: the title is not in the library any more.</summary>
@@ -23,12 +23,12 @@ public enum PruneOutcomeKind
 
 /// <summary>The result of pruning one title.</summary>
 /// <param name="Kind">How it ended.</param>
-/// <param name="Reason">A short code for a postponement (<c>arr-unreachable</c>, <c>moving</c>...).</param>
+/// <param name="Reason">A short code for a postponement (<c>grab-unreachable</c>, <c>moving</c>...).</param>
 /// <param name="FreedBytes">Bytes deleted or queued for deletion on LTS.</param>
 public sealed record PruneOutcome(PruneOutcomeKind Kind, string? Reason, long FreedBytes);
 
 /// <summary>
-/// Deletes the files of one movie or season: asks the arr to unmonitor and delete (the title stays in the arr, so it can be
+/// Deletes the files of one movie or season: asks jellyboost-grab to stop wanting it and delete it (the title stays known, so it can be
 /// requested again), deletes what is left on STS, queues the LTS deletes (the disk wakes once per batch) and removes the
 /// inventory rows and library items. Watch history stays: Jellyfin keeps the user data of removed items.
 /// </summary>
@@ -42,7 +42,7 @@ public sealed class PruneExecutor
     private readonly ILibraryManager _libraryManager;
     private readonly ArchiveInventory _inventory;
     private readonly ArchiveRequestPlanner _planner;
-    private readonly IArrArchiveClient? _arr;
+    private readonly IGrabArchiveClient? _grab;
     private readonly ILogger<PruneExecutor> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="PruneExecutor"/> class.</summary>
@@ -50,14 +50,14 @@ public sealed class PruneExecutor
     /// <param name="inventory">The inventory.</param>
     /// <param name="planner">The planner (files of an item).</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="arr">The arr client; without one the files are not tracked by any arr.</param>
-    public PruneExecutor(ILibraryManager libraryManager, ArchiveInventory inventory, ArchiveRequestPlanner planner, ILogger<PruneExecutor> logger, IArrArchiveClient? arr = null)
+    /// <param name="grab">The jellyboost-grab client; without one the files are not tracked by it.</param>
+    public PruneExecutor(ILibraryManager libraryManager, ArchiveInventory inventory, ArchiveRequestPlanner planner, ILogger<PruneExecutor> logger, IGrabArchiveClient? grab = null)
     {
         _libraryManager = libraryManager;
         _inventory = inventory;
         _planner = planner;
         _logger = logger;
-        _arr = arr;
+        _grab = grab;
     }
 
     private sealed record Piece(PlannedFile File, BaseItem Item, StorageTier? Row)
@@ -105,7 +105,7 @@ public sealed class PruneExecutor
                 scopes.Add(scope);
             }
 
-            if (await ArrPhaseAsync(root, pieces, ct).ConfigureAwait(false) is { } postponed)
+            if (await GrabPhaseAsync(root, pieces, ct).ConfigureAwait(false) is { } postponed)
             {
                 return postponed;
             }
@@ -127,87 +127,87 @@ public sealed class PruneExecutor
         }
     }
 
-    // ---------------------------------------------------------------- the arr
+    // ---------------------------------------------------------------- jellyboost-grab
 
-    // The arr goes first: unmonitor (so it never searches for what is being deleted), then delete its file records. Any arr that
-    // cannot be asked postpones the whole title, before a single file is touched.
-    private async Task<PruneOutcome?> ArrPhaseAsync(BaseItem root, List<Piece> pieces, CancellationToken ct)
+    // jellyboost-grab goes first: stop wanting the title (so it never searches for what is being deleted), then delete its files. If it
+    // cannot be asked the whole title is postponed, before a single file is touched.
+    private async Task<PruneOutcome?> GrabPhaseAsync(BaseItem root, List<Piece> pieces, CancellationToken ct)
     {
-        if (_arr is null)
+        if (_grab is null)
         {
             return null;
         }
 
-        var work = new List<(ArrSnapshot Snapshot, bool DeleteFiles)>();
+        var work = new List<(GrabSnapshot Snapshot, bool DeleteFiles)>();
         try
         {
             var onSts = pieces.Where(p => !p.OnLts).ToList();
             if (onSts.Count > 0 && BuildTarget(root, onSts) is { } target)
             {
-                var snapshot = await _arr.SnapshotAsync(target, ct).ConfigureAwait(false);
+                var snapshot = await _grab.SnapshotAsync(target, ct).ConfigureAwait(false);
                 if (snapshot.Captured)
                 {
                     work.Add((snapshot, true));
                 }
                 else if (MustWait(snapshot))
                 {
-                    return new PruneOutcome(PruneOutcomeKind.Postponed, "arr-unreachable", 0);
+                    return new PruneOutcome(PruneOutcomeKind.Postponed, "grab-unreachable", 0);
                 }
             }
 
-            // archived files were unmonitored when they were archived; an arr that was down then is asked again now
+            // archived files stopped being wanted when they were archived; if jellyboost-grab was down then, it is asked again now
             foreach (var piece in pieces.Where(p => p.OnLts))
             {
-                var stored = ArrSnapshotJson.Deserialize(piece.Row!.ArrSnapshot);
+                var stored = GrabSnapshotJson.Deserialize(piece.Row!.ArrSnapshot);
                 if (stored is { Captured: true, Unmonitored: true })
                 {
                     continue;
                 }
 
-                var snapshot = stored is { Captured: true } ? stored : await _arr.SnapshotAsync(stored?.Target ?? ArrTargetBuilder.Build(_libraryManager, [piece.Item.Id], piece.Row.StsPath)!, ct).ConfigureAwait(false);
+                var snapshot = stored is { Captured: true } ? stored : await _grab.SnapshotAsync(stored?.Target ?? GrabTargetBuilder.Build(_libraryManager, [piece.Item.Id], piece.Row.StsPath)!, ct).ConfigureAwait(false);
                 if (snapshot.Captured)
                 {
                     work.Add((snapshot, false));
                 }
                 else if (MustWait(snapshot))
                 {
-                    return new PruneOutcome(PruneOutcomeKind.Postponed, "arr-unreachable", 0);
+                    return new PruneOutcome(PruneOutcomeKind.Postponed, "grab-unreachable", 0);
                 }
             }
 
             foreach (var (snapshot, deleteFiles) in work)
             {
-                var result = await _arr.PruneAsync(snapshot, deleteFiles, ct).ConfigureAwait(false);
-                if (result.Outcome != ArrOutcome.Done)
+                var result = await _grab.PruneAsync(snapshot, deleteFiles, ct).ConfigureAwait(false);
+                if (result.Outcome != GrabOutcome.Done)
                 {
-                    _logger.LogInformation("Pruning {Title} postponed: the arr said {Reason}", root.Name, result.Message ?? result.Reason?.ToString());
-                    return new PruneOutcome(PruneOutcomeKind.Postponed, "arr-unreachable", 0);
+                    _logger.LogInformation("Pruning {Title} postponed: jellyboost-grab said {Reason}", root.Name, result.Message ?? result.Reason?.ToString());
+                    return new PruneOutcome(PruneOutcomeKind.Postponed, "grab-unreachable", 0);
                 }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Pruning {Title} postponed: the arr could not be asked", root.Name);
-            return new PruneOutcome(PruneOutcomeKind.Postponed, "arr-unreachable", 0);
+            _logger.LogWarning(ex, "Pruning {Title} postponed: jellyboost-grab could not be asked", root.Name);
+            return new PruneOutcome(PruneOutcomeKind.Postponed, "grab-unreachable", 0);
         }
 
         return null;
     }
 
-    // Only an arr that answered "I don't know this title" is safe to prune without: an unconfigured arr or a path
-    // that maps to no arr folder usually means lost settings, and deleting then would let the arr download it again.
-    private static bool MustWait(ArrSnapshot snapshot)
-        => snapshot.SkipReason is not ArrSkipReason.NotInArr;
+    // Only an answer of "I don't know this title" is safe to prune without: an unconfigured or unreachable service usually
+    // means lost settings, and deleting then would let it download the title again.
+    private static bool MustWait(GrabSnapshot snapshot)
+        => snapshot.SkipReason is not GrabSkipReason.NotInGrab;
 
-    private ArrTarget? BuildTarget(BaseItem root, List<Piece> onSts)
+    private GrabTarget? BuildTarget(BaseItem root, List<Piece> onSts)
     {
-        var first = ArrTargetBuilder.Build(_libraryManager, [onSts[0].Item.Id], onSts[0].Item.Path);
+        var first = GrabTargetBuilder.Build(_libraryManager, [onSts[0].Item.Id], onSts[0].Item.Path);
         if (first is null || root is Movie)
         {
             return first;
         }
 
-        var episodes = onSts.SelectMany(p => ArrTargetBuilder.Build(_libraryManager, [p.Item.Id], p.Item.Path)?.Episodes ?? []).Distinct().ToList();
+        var episodes = onSts.SelectMany(p => GrabTargetBuilder.Build(_libraryManager, [p.Item.Id], p.Item.Path)?.Episodes ?? []).Distinct().ToList();
         return first with { Paths = onSts.Select(p => p.Item.Path).ToList(), Episodes = episodes };
     }
 

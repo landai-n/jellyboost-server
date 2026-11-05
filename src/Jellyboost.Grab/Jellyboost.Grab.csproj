@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
+  <!-- The one client of the jellyboost-grab service (nas/jellyboost-grab), shared by Discover, Archive and Releases. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- several small related types per file are fine here (the API models) -->
+    <NoWarn>$(NoWarn);SA0001;SA1402;SA1649;SA1201</NoWarn>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Jellyboost.Grab</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\SharedVersion.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\MediaBrowser.Controller\MediaBrowser.Controller.csproj" />
+    <ProjectReference Include="..\Jellyboost.Services\Jellyboost.Services.csproj" />
+  </ItemGroup>
+
+</Project>

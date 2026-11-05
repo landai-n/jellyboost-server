@@ -1,12 +1,12 @@
 namespace Jellyboost.Releases;
 
 /// <summary>What a pending search is doing.</summary>
-/// <param name="Phase">restoring or waiting-for-arr.</param>
+/// <param name="Phase">restoring or waiting-for-grab.</param>
 public sealed record PreparationState(string Phase);
 
 /// <summary>
 /// The wait between "search for a better version" on a title whose files are on the archive disk and the start of the walk:
-/// the files are restored through the archive's own queue, the arr takes them back, arr-releases learns them, then the walk starts.
+/// the files are restored through the archive's own queue, jellyboost-grab measures them again, then the search starts.
 /// </summary>
 public interface IReleasesPreparation
 {
@@ -36,17 +36,17 @@ public sealed class ReleasesPreparationOptions
     /// <summary>Gets or sets how often pending searches are looked at when nothing wakes the worker.</summary>
     public TimeSpan Tick { get; set; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>Gets or sets the first wait between two checks of arr-releases; it doubles up to <see cref="PollMax"/>.</summary>
+    /// <summary>Gets or sets the first wait between two checks of jellyboost-grab; it doubles up to <see cref="PollMax"/>.</summary>
     public TimeSpan PollInitial { get; set; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>Gets or sets the longest wait between two checks of arr-releases.</summary>
+    /// <summary>Gets or sets the longest wait between two checks of jellyboost-grab.</summary>
     public TimeSpan PollMax { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>Gets or sets how long the arr and arr-releases get to take the restored files; then the search starts if arr-releases knows at least one, else it is dropped.</summary>
-    public TimeSpan ArrTimeout { get; set; } = TimeSpan.FromMinutes(15);
+    /// <summary>Gets or sets how long jellyboost-grab gets to take the restored files; then the search starts if it knows at least one, else it is dropped.</summary>
+    public TimeSpan GrabTimeout { get; set; } = TimeSpan.FromMinutes(15);
 
-    /// <summary>Gets or sets the least time between two rescans asked of arr-releases.</summary>
-    public TimeSpan ReleasesRescanGap { get; set; } = TimeSpan.FromSeconds(45);
+    /// <summary>Gets or sets the least time between two rescans asked of jellyboost-grab.</summary>
+    public TimeSpan RescanGap { get; set; } = TimeSpan.FromSeconds(45);
 
     /// <summary>Gets or sets how many times a vanished or failed restore is queued again before the search is dropped.</summary>
     public int MaxRequeues { get; set; } = 3;

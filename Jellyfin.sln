@@ -103,13 +103,21 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Data", "src\Jell
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Abstractions", "src\Jellyboost.Abstractions\Jellyboost.Abstractions.csproj", "{7D0B93B7-4D2E-46C5-B1A1-13C5A51C13EE}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Services", "src\Jellyboost.Services\Jellyboost.Services.csproj", "{5C2E8A14-7B63-4D09-A1F5-3E9D0B7C6A82}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Services.Tests", "tests\Jellyboost.Services.Tests\Jellyboost.Services.Tests.csproj", "{9B3D7F20-4E61-4C58-A2D9-6F1E0C84B753}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Grab", "src\Jellyboost.Grab\Jellyboost.Grab.csproj", "{3A7C51E8-6D24-4B90-8F13-E2B4A9C07D65}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Grab.Tests", "tests\Jellyboost.Grab.Tests\Jellyboost.Grab.Tests.csproj", "{9E1B4D72-0C58-4A36-B7F9-5D3E8A16C204}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Archive", "src\Jellyboost.Archive\Jellyboost.Archive.csproj", "{C3BCAAE2-3E28-4761-9640-1BDCE8C2D89E}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Discover", "src\Jellyboost.Discover\Jellyboost.Discover.csproj", "{620D149E-D1B3-441D-A11A-CB8D0235CE3C}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Discover.Tests", "tests\Jellyboost.Discover.Tests\Jellyboost.Discover.Tests.csproj", "{90D72ECE-7F6F-4FAF-B1DA-7D51BB51DE6D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Archive.Arr.Tests", "tests\Jellyboost.Archive.Arr.Tests\Jellyboost.Archive.Arr.Tests.csproj", "{5B7E2C41-9A3D-4F68-8C1E-2D4A6B8F0A13}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Archive.Grab.Tests", "tests\Jellyboost.Archive.Grab.Tests\Jellyboost.Archive.Grab.Tests.csproj", "{5B7E2C41-9A3D-4F68-8C1E-2D4A6B8F0A13}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jellyboost.Releases", "src\Jellyboost.Releases\Jellyboost.Releases.csproj", "{8E4A1C77-3B52-4D19-A6F0-5C2D9B7E1A44}"
 EndProject
@@ -288,6 +296,22 @@ Global
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714}.Release|Any CPU.Build.0 = Release|Any CPU
 		# JELLYBOOST: configurations of the Jellyboost projects
+		{3A7C51E8-6D24-4B90-8F13-E2B4A9C07D65}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3A7C51E8-6D24-4B90-8F13-E2B4A9C07D65}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3A7C51E8-6D24-4B90-8F13-E2B4A9C07D65}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3A7C51E8-6D24-4B90-8F13-E2B4A9C07D65}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9E1B4D72-0C58-4A36-B7F9-5D3E8A16C204}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9E1B4D72-0C58-4A36-B7F9-5D3E8A16C204}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9E1B4D72-0C58-4A36-B7F9-5D3E8A16C204}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9E1B4D72-0C58-4A36-B7F9-5D3E8A16C204}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5C2E8A14-7B63-4D09-A1F5-3E9D0B7C6A82}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5C2E8A14-7B63-4D09-A1F5-3E9D0B7C6A82}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5C2E8A14-7B63-4D09-A1F5-3E9D0B7C6A82}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5C2E8A14-7B63-4D09-A1F5-3E9D0B7C6A82}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9B3D7F20-4E61-4C58-A2D9-6F1E0C84B753}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9B3D7F20-4E61-4C58-A2D9-6F1E0C84B753}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9B3D7F20-4E61-4C58-A2D9-6F1E0C84B753}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9B3D7F20-4E61-4C58-A2D9-6F1E0C84B753}.Release|Any CPU.Build.0 = Release|Any CPU
 		{75AF33B6-22D4-4610-817B-0FD90A396909}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{75AF33B6-22D4-4610-817B-0FD90A396909}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{75AF33B6-22D4-4610-817B-0FD90A396909}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -366,6 +390,10 @@ Global
 		{11643D0F-6761-4EF7-AB71-6F9F8DE00714} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
 		# JELLYBOOST: solution folders of the Jellyboost projects
 		{75AF33B6-22D4-4610-817B-0FD90A396909} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		{9B3D7F20-4E61-4C58-A2D9-6F1E0C84B753} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
+		{5C2E8A14-7B63-4D09-A1F5-3E9D0B7C6A82} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		{3A7C51E8-6D24-4B90-8F13-E2B4A9C07D65} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
+		{9E1B4D72-0C58-4A36-B7F9-5D3E8A16C204} = {FBBB5129-006E-4AD7-BAD5-8B7CA1D10ED6}
 		{7D0B93B7-4D2E-46C5-B1A1-13C5A51C13EE} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
 		{C3BCAAE2-3E28-4761-9640-1BDCE8C2D89E} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}
 		{620D149E-D1B3-441D-A11A-CB8D0235CE3C} = {C9F0AB5D-F4D7-40C8-A353-3305C86D6D4C}

@@ -14,7 +14,7 @@ using Xunit.Abstractions;
 namespace Jellyboost.Integration.Tests;
 
 /// <summary>
-/// An arr upgrade gives the file a new name: the old item goes, a new one comes, and the inventory row of the old file must not
+/// A jellyboost-grab upgrade gives the file a new name: the old item goes, a new one comes, and the inventory row of the old file must not
 /// stay behind. Only STS rows are ever judged, only by looking at STS, and never while the library disk looks unavailable.
 /// </summary>
 [Collection("Archive")]
@@ -71,7 +71,7 @@ public sealed class ArchiveReconcileTests : ArchiveTestBase, IClassFixture<Archi
         Assert.True(File.Exists(ltsPath));
         Assert.Equal(1, await PendingDeletesAsync(client));
 
-        // the arr deletes the old file and imports the better one under a new name
+        // jellyboost-grab deletes the old file and imports the better one under a new name
         _f.Log.Reset();
         File.Delete(oldPath);
         var newPath = Fake(Path.Combine(folder, "Up Movie (2020)", "Up Movie (2020) [Bluray-2160p].mkv"), 150_000);

@@ -70,7 +70,7 @@ public class TmdbClient : ApiClient
     public Task<TmdbPage> SearchAsync(string text, string language, CancellationToken ct)
         => SendAsync<TmdbPage>(Build(HttpMethod.Get, $"search/multi?query={Escape(text)}&page=1&include_adult=false&language={Escape(language)}"), ct);
 
-    /// <summary>Details with watch providers and external ids (TVDB id, which Sonarr needs).</summary>
+    /// <summary>Details with watch providers and external ids (TVDB id).</summary>
     public Task<TmdbDetails> DetailsAsync(string mediaType, int tmdbId, string language, CancellationToken ct)
         => SendAsync<TmdbDetails>(Build(HttpMethod.Get, $"{Type(mediaType)}/{tmdbId}?language={Escape(language)}&append_to_response={Escape("watch/providers,external_ids")}"), ct);
 

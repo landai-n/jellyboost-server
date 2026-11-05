@@ -1,17 +1,17 @@
 using Jellyboost.Archive;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data.Entities;
 using MediaBrowser.Controller.Library;
 
 namespace Jellyboost.Releases;
 
-/// <summary>A media file of an item, as arr-releases must see it.</summary>
+/// <summary>A media file of an item, as jellyboost-grab must see it.</summary>
 /// <param name="ItemId">The library item the file belongs to.</param>
 /// <param name="Title">The title of the item.</param>
 /// <param name="StsPath">The library (STS) path of the file: where it lives, or where it will be restored. Never an archive path.</param>
 /// <param name="Archived">Whether the file is served from the archive right now.</param>
-/// <param name="Snapshot">The arr snapshot recorded when the file was archived, if any.</param>
-public sealed record ReleasesFile(Guid ItemId, string Title, string StsPath, bool Archived, ArrSnapshot? Snapshot);
+/// <param name="Snapshot">The jellyboost-grab snapshot recorded when the file was archived, if any.</param>
+public sealed record ReleasesFile(Guid ItemId, string Title, string StsPath, bool Archived, GrabSnapshot? Snapshot);
 
 /// <summary>Resolves the media files of a library item.</summary>
 public interface IReleasesFileSource
@@ -24,7 +24,7 @@ public interface IReleasesFileSource
 
 /// <summary>
 /// Files from the library and the archive inventory (<c>storage_tier</c>). An archived file is reported at its STS path and
-/// carries the arr snapshot taken before it was archived; the LTS path is never read here, let alone handed on.
+/// carries the jellyboost-grab snapshot taken before it was archived; the LTS path is never read here, let alone handed on.
 /// </summary>
 public sealed class InventoryReleasesFileSource : IReleasesFileSource
 {
@@ -65,7 +65,7 @@ public sealed class InventoryReleasesFileSource : IReleasesFileSource
                 continue;
             }
 
-            files.Add(new ReleasesFile(planned.ItemId, planned.Title, path, archived, archived ? ArrSnapshotJson.Deserialize(row!.ArrSnapshot) : null));
+            files.Add(new ReleasesFile(planned.ItemId, planned.Title, path, archived, archived ? GrabSnapshotJson.Deserialize(row!.ArrSnapshot) : null));
         }
 
         return files;

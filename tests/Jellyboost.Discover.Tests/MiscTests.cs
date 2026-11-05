@@ -1,10 +1,12 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Jellyboost.Discover.Arr;
 using Jellyboost.Discover.Clients;
 using Jellyboost.Discover.Configuration;
 using Jellyboost.Discover.Feeds;
+using Jellyboost.Discover.Grab;
+using Jellyboost.Grab;
+using Jellyboost.Grab.Tests;
 using Jellyboost.Discover.Tmdb;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -182,143 +184,140 @@ public class MiscTests
         Assert.Equal(8, d.Seasons!.Single().EpisodeCount);
     }
 
-    private static readonly ArrInstanceOptions ArrOpts = new() { Url = "http://arr:7878", ApiKey = "k", QualityProfileId = 4, RootFolder = "/movies/" };
-
-    private static (ArrLibrary, Recorder) Arr(Func<HttpRequestMessage, HttpResponseMessage> reply)
+    private static (GrabLibrary, FakeGrab) Library(bool configured = true)
     {
-        var rec = new Recorder { Reply = reply };
-        var f = new Factory(rec);
-        var radarr = new ArrClient(ArrKind.Radarr, f, () => ArrOpts, NullLogger<ArrClient>.Instance);
-        var sonarr = new ArrClient(ArrKind.Sonarr, f, () => new ArrInstanceOptions { Url = "http://arr:8989", ApiKey = "k", QualityProfileId = 6, RootFolder = "/tv/" }, NullLogger<ArrClient>.Instance);
-        return (new ArrLibrary(radarr, sonarr, NullLogger<ArrLibrary>.Instance), rec);
-    }
-
-    private static HttpResponseMessage Ok(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json) };
-
-    [Fact]
-    public async Task NewMovieIsAddedWithTheDefaultsAndSearched()
-    {
-        var (lib, rec) = Arr(r => r.RequestUri!.AbsolutePath switch
-        {
-            "/api/v3/movie" when r.Method == HttpMethod.Get => Ok("[]"),
-            "/api/v3/movie/lookup/tmdb" => Ok("{\"title\":\"Animals\",\"tmdbId\":7,\"year\":2026,\"images\":[]}"),
-            _ => Ok("{}"),
-        });
-        await lib.RequestMovieAsync(7, CancellationToken.None);
-
-        Assert.Equal("http://arr:7878/api/v3/movie?tmdbId=7", rec.Calls[0].Req.RequestUri!.ToString());
-        Assert.Equal("k", rec.Calls[0].Req.Headers.GetValues("X-Api-Key").Single());
-        var (post, body) = rec.Calls[2];
-        Assert.Equal(HttpMethod.Post, post.Method);
-        var j = JsonNode.Parse(body!)!;
-        Assert.Equal("Animals", (string?)j["title"]);
-        Assert.Equal(4, (int)j["qualityProfileId"]!);
-        Assert.Equal("/movies/", (string?)j["rootFolderPath"]);
-        Assert.True((bool)j["monitored"]!);
-        Assert.Equal("released", (string?)j["minimumAvailability"]);
-        Assert.True((bool)j["addOptions"]!["searchForMovie"]!);
-        Assert.NotNull(j["images"]); // the lookup goes back untouched
+        var fake = new FakeGrab();
+        var client = new GrabClient(fake, new StaticGrabConnectionProvider(configured ? new GrabConnection(FakeGrab.Url, FakeGrab.Token) : null), NullLogger<GrabClient>.Instance);
+        return (new GrabLibrary(client, NullLogger<GrabLibrary>.Instance), fake);
     }
 
     [Fact]
-    public async Task ExistingMovieIsMonitoredAndSearched()
+    public async Task NewMovieIsAddedByTmdbIdAndSearched()
     {
-        var (lib, rec) = Arr(r => r.Method == HttpMethod.Get ? Ok("[{\"id\":3,\"tmdbId\":7,\"monitored\":false,\"hasFile\":false,\"path\":\"/movies/A\"}]") : Ok("{}"));
-        await lib.RequestMovieAsync(7, CancellationToken.None);
+        var (lib, fake) = Library();
 
-        Assert.Equal(HttpMethod.Put, rec.Calls[1].Req.Method);
-        Assert.Equal("/api/v3/movie/3", rec.Calls[1].Req.RequestUri!.AbsolutePath);
-        Assert.Contains("\"path\":\"/movies/A\"", rec.Calls[1].Body);
-        Assert.Contains("\"monitored\":true", rec.Calls[1].Body);
-        Assert.Equal("{\"name\":\"MoviesSearch\",\"movieIds\":[3]}", rec.Calls[2].Body);
+        await lib.RequestMovieAsync(7, "alice", CancellationToken.None);
+
+        Assert.Equal("kind=movie&tmdb=7", fake.Requests[0].Query);
+        Assert.Equal("Bearer " + FakeGrab.Token, fake.Requests[0].Auth);
+        var post = fake.Requests[1];
+        Assert.Equal("POST /titles", post.Route);
+        var j = JsonNode.Parse(post.Body)!;
+        Assert.Equal(("movie", 7, "alice"), ((string?)j["kind"], (int)j["tmdbId"]!, (string?)j["requestedBy"]));
+        Assert.Null(j["seasons"]);
+        Assert.True(fake.Titles.Single().Wanted);
+    }
+
+    [Fact]
+    public async Task ExistingMovieIsWantedAgain()
+    {
+        var (lib, fake) = Library();
+        fake.AddMovie(3, 7, "Animals", wanted: false);
+
+        await lib.RequestMovieAsync(7, null, CancellationToken.None);
+
+        Assert.Equal("POST /titles", fake.Requests[^1].Route);
+        Assert.True(fake.Titles.Single().Wanted);
     }
 
     [Fact]
     public async Task AvailableMovieIsRefused()
     {
-        var (lib, _) = Arr(_ => Ok("[{\"id\":3,\"monitored\":true,\"hasFile\":true}]"));
-        var e = await Assert.ThrowsAsync<ServiceException>(() => lib.RequestMovieAsync(7, CancellationToken.None));
+        var (lib, fake) = Library();
+        fake.AddMovie(3, 7, "Animals", path: "/media/movies/Animals/a.mkv");
+
+        var e = await Assert.ThrowsAsync<ServiceException>(() => lib.RequestMovieAsync(7, null, CancellationToken.None));
+
         Assert.Equal(HttpStatusCode.Conflict, e.Status);
+        Assert.DoesNotContain(fake.Requests, r => r.Method == "POST");
     }
 
     [Fact]
-    public async Task NewSeriesMonitorsOnlyTheRequestedSeasons()
+    public async Task SeriesAreRequestedByTmdbIdWithOnlyTheSeasonsAsked()
     {
-        var (lib, rec) = Arr(r => r.RequestUri!.AbsolutePath switch
-        {
-            "/api/v3/series" when r.Method == HttpMethod.Get => Ok("[]"),
-            "/api/v3/series/lookup" => Ok("[{\"title\":\"Show\",\"tvdbId\":77,\"seasons\":[{\"seasonNumber\":0,\"monitored\":true},{\"seasonNumber\":1,\"monitored\":true},{\"seasonNumber\":2,\"monitored\":true}]}]"),
-            _ => Ok("{}"),
-        });
-        await lib.RequestSeriesAsync(77, new[] { 2 }, CancellationToken.None);
+        var (lib, fake) = Library();
 
-        Assert.Equal("http://arr:8989/api/v3/series?tvdbId=77", rec.Calls[0].Req.RequestUri!.ToString());
-        Assert.Equal("term=tvdb:77", rec.Calls[1].Req.RequestUri!.Query.TrimStart('?'));
-        var j = JsonNode.Parse(rec.Calls[2].Body!)!;
-        Assert.Equal(new[] { false, false, true }, j["seasons"]!.AsArray().Select(s => (bool)s!["monitored"]!));
-        Assert.Equal(6, (int)j["qualityProfileId"]!);
-        Assert.Equal("/tv/", (string?)j["rootFolderPath"]);
-        Assert.Equal("none", (string?)j["monitorNewItems"]);
-        Assert.True((bool)j["addOptions"]!["searchForMissingEpisodes"]!);
-        Assert.Null(j["addOptions"]!["monitor"]);
+        await lib.RequestSeriesAsync(77, new[] { 2 }, "alice", CancellationToken.None);
+        await lib.RequestSeriesAsync(78, null, "alice", CancellationToken.None);
+
+        Assert.Equal("""{"kind":"series","tmdbId":77,"seasons":[2],"requestedBy":"alice"}""", fake.Requests[0].Body);
+        Assert.Equal("""{"kind":"series","tmdbId":78,"requestedBy":"alice"}""", fake.Requests[1].Body); // no seasons: all of them
+        Assert.DoesNotContain(fake.Requests, r => r.Path.Contains("tvdb", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task ExistingSeriesGainsSeasonsAndSearchesThem()
+    public async Task SearchingAgainSearchesTheTitle_OrEachSeasonAskedFor()
     {
-        var (lib, rec) = Arr(r => r.Method == HttpMethod.Get
-            ? Ok("[{\"id\":9,\"tvdbId\":77,\"seasons\":[{\"seasonNumber\":1,\"monitored\":true},{\"seasonNumber\":2,\"monitored\":false},{\"seasonNumber\":3,\"monitored\":false}]}]")
-            : Ok("{}"));
-        await lib.RequestSeriesAsync(77, new[] { 3 }, CancellationToken.None);
+        var (lib, fake) = Library();
+        fake.AddSeries(9, 77, "Show", 3, 2, wanted: true);
+        var map = await lib.GetAsync(CancellationToken.None);
+        fake.Reset();
 
-        var put = rec.Calls[1];
-        Assert.Equal("/api/v3/series/9", put.Req.RequestUri!.AbsolutePath);
-        var j = JsonNode.Parse(put.Body!)!;
-        Assert.Equal(new[] { true, false, true }, j["seasons"]!.AsArray().Select(s => (bool)s!["monitored"]!)); // season 1 stays
-        Assert.Equal("{\"name\":\"SeasonSearch\",\"seriesId\":9,\"seasonNumber\":3}", rec.Calls[2].Body);
+        await lib.SearchAsync(map["tv:77"], new[] { 3, 1 }, CancellationToken.None);
+        await lib.SearchAsync(map["tv:77"], null, CancellationToken.None);
+
+        Assert.Equal(
+            ["""{"season":1,"download":true}""", """{"season":3,"download":true}""", """{"download":true}"""],
+            fake.Requests.Where(r => r.Path == "/titles/9/search").Select(r => r.Body));
     }
 
     [Fact]
-    public async Task AddingNeedsAProfileAndRootFolder()
+    public async Task FailuresBecomeTheMessagesDiscoverShows()
     {
-        var rec = new Recorder { Reply = r => r.Method == HttpMethod.Get ? Ok("[]") : Ok("{}") };
-        var radarr = new ArrClient(ArrKind.Radarr, new Factory(rec), () => new ArrInstanceOptions { Url = "http://arr", ApiKey = "k" }, NullLogger<ArrClient>.Instance);
-        var lib = new ArrLibrary(radarr, radarr, NullLogger<ArrLibrary>.Instance);
-        var e = await Assert.ThrowsAsync<ServiceException>(() => lib.RequestMovieAsync(7, CancellationToken.None));
+        var (lib, fake) = Library();
+        fake.Down = true;
+        var down = await Assert.ThrowsAsync<ServiceException>(() => lib.RequestSeriesAsync(1, null, null, CancellationToken.None));
+        Assert.Equal(HttpStatusCode.BadGateway, down.Status);
+
+        var (unconfigured, _) = Library(configured: false);
+        var e = await Assert.ThrowsAsync<ServiceException>(() => unconfigured.RequestSeriesAsync(1, null, null, CancellationToken.None));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, e.Status);
-        Assert.Contains("quality profile", e.Message, StringComparison.Ordinal);
+        Assert.Contains("jellyboost-grab", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task SnapshotMapsQueuesToTmdbIdsAndSkipsUnconfigured()
+    public async Task SnapshotMapsTitlesAndDownloadsToTmdbIds_AndIsCached()
     {
-        var rec = new Recorder
-        {
-            Reply = r => r.RequestUri!.AbsolutePath switch
-            {
-                "/api/v3/movie" => Ok("[{\"id\":3,\"tmdbId\":7,\"monitored\":true,\"isAvailable\":true},{\"id\":4,\"tmdbId\":0}]"),
-                "/api/v3/queue" => Ok("{\"totalRecords\":2,\"records\":[{\"movieId\":3,\"downloadId\":\"a\",\"status\":\"downloading\",\"size\":1000.0,\"sizeleft\":250.0},{\"movieId\":99}]}"),
-                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
-            },
-        };
-        var f = new Factory(rec);
-        var lib = new ArrLibrary(
-            new ArrClient(ArrKind.Radarr, f, () => ArrOpts, NullLogger<ArrClient>.Instance),
-            new ArrClient(ArrKind.Sonarr, f, () => new ArrInstanceOptions(), NullLogger<ArrClient>.Instance),
-            NullLogger<ArrLibrary>.Instance);
+        var (lib, fake) = Library();
+        var show = fake.AddSeries(9, 77, "Show", 2, 2, wanted: true, pathOf: (s, e) => s == 1 ? $"/media/series/Show/S{s}E{e}.mkv" : null);
+        fake.AddMovie(3, 7, "Animals");
+        fake.Titles.Add(new GrabTitle { Id = 4, Kind = "movie", TmdbId = 0 }); // no TMDB id: left out
+        fake.Downloads.Add(new GrabDownload { Id = 1, TitleId = 3, Purpose = "missing", State = "downloading", Size = 1000, SizeLeft = 250 });
+        fake.Downloads.Add(new GrabDownload { Id = 2, TitleId = 9, Purpose = "missing", State = "downloading", Size = 100, SizeLeft = 50, EpisodeIds = [show.Episodes.Items[2].Id] });
+
         var map = await lib.GetAsync(CancellationToken.None);
 
-        var m = Assert.Single(map).Value;
-        Assert.Equal(7, m.TmdbId);
-        Assert.Equal(0.75, DownloadSummary.From(m.Queue)!.Progress, 3);
-        Assert.DoesNotContain(rec.Calls, c => c.Req.RequestUri!.Port == 8989);
-
-        // something downloads: Radarr is asked to refresh it from the download client
-        Assert.Single(rec.Calls, c => c.Req.Method == HttpMethod.Post && c.Body == "{\"name\":\"RefreshMonitoredDownloads\"}");
+        Assert.Equal(["movie:7", "tv:77"], map.Keys.Order());
+        Assert.Equal(0.75, DownloadSummary.From(map["movie:7"].Queue)!.Progress, 3);
+        var tv = map["tv:77"];
+        Assert.Equal([1, 2], tv.Seasons.Select(s => s.Season)); // read in full: it is being fetched
+        Assert.Equal([2], DownloadSummary.From(tv.Queue)!.Seasons);
+        Assert.Equal([2], tv.WantedSeasons.Select(s => s.Season)); // season 1 is complete
+        Assert.Contains(fake.Requests, r => r.Route == "GET /downloads" && r.Query == "state=active");
 
         // within the cache times, nothing is fetched again
-        var calls = rec.Calls.Count;
+        var calls = fake.Requests.Count;
         await lib.GetAsync(CancellationToken.None);
-        Assert.Equal(calls, rec.Calls.Count);
+        Assert.Equal(calls, fake.Requests.Count);
+
+        // a request forgets the cache
+        lib.Invalidate();
+        await lib.GetAsync(CancellationToken.None);
+        Assert.True(fake.Requests.Count > calls);
+    }
+
+    [Fact]
+    public async Task AnUnconfiguredOrUnreachableJellyboostGrab_IsEmptyOrKeepsTheLastData()
+    {
+        var (none, fakeNone) = Library(configured: false);
+        Assert.Empty(await none.GetAsync(CancellationToken.None));
+        Assert.Empty(fakeNone.Requests);
+
+        var (lib, fake) = Library();
+        fake.AddMovie(3, 7, "Animals");
+        Assert.Single(await lib.GetAsync(CancellationToken.None));
+        fake.Down = true;
+        lib.Invalidate();
+        Assert.Single(await lib.GetAsync(CancellationToken.None)); // the last data
     }
 }

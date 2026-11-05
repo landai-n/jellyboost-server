@@ -108,7 +108,7 @@ public sealed class PluginImportTests : IDisposable
 
         var cfg = (JellyboostDiscoverConfiguration)_configuration.GetConfiguration(JellyboostDiscoverConfiguration.Key);
         Assert.Equal(("plugin-token", "fr", "BE", 30, false, 2), (cfg.TmdbToken, cfg.MetadataLanguage, cfg.Region, cfg.NewReleaseDays, cfg.ShowOnHome, cfg.HomePosition));
-        Assert.Equal(("http://radarr:7878", "rk", 4, "/movies", "inCinemas"), (cfg.RadarrUrl, cfg.RadarrApiKey, cfg.RadarrQualityProfileId, cfg.RadarrRootFolder, cfg.RadarrMinimumAvailability));
+        // the plugin's Radarr and Sonarr settings are not carried over: requests go to jellyboost-grab, which has its own settings
         Assert.Equal(new[] { "u1", "u2" }, cfg.RequestUsers);
         Assert.Equal("https://api.themoviedb.org/3", cfg.TmdbBaseUrl);
         Assert.False(Assert.Single(cfg.Services).Enabled);

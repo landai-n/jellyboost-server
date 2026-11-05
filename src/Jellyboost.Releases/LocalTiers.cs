@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data;
 using Jellyboost.Data.Entities;
 using Jellyboost.Releases.Tiers;
@@ -14,67 +14,64 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyboost.Releases;
 
-/// <summary>Works out the tier of a file without arr-releases, from what the library database knows about its tracks.</summary>
+/// <summary>Works out the tier of a file without jellyboost-grab, from what the library database knows about its tracks.</summary>
 public interface ILocalTierSource
 {
     /// <summary>Measures a file. Reads the database only, never the file.</summary>
     /// <param name="file">The file (its STS path identifies it; an archive path is never used).</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>The tier as an arr-releases item (app radarr or sonarr, id 0), or null when the database knows no tracks of the file.</returns>
+    /// <returns>The tier as an item (kind movie or series, id 0), or null when the database knows no tracks of the file.</returns>
     Task<ReleasesItem?> MeasureAsync(ReleasesFile file, CancellationToken ct);
 }
 
 /// <summary>The original language of a title.</summary>
 public interface ITitleLanguageSource
 {
-    /// <summary>Gets the original language of the title a file belongs to, as the arr spells it (for example French).</summary>
+    /// <summary>Gets the original language of the title a file belongs to, as jellyboost-grab spells it (for example french).</summary>
     /// <param name="file">The file.</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>The language; null when unknown (the arr does not know the title, says nothing, or cannot be reached).</returns>
+    /// <returns>The language; null when unknown (jellyboost-grab does not know the title, says nothing, or cannot be reached).</returns>
     Task<string?> GetAsync(ReleasesFile file, CancellationToken ct);
 }
 
-/// <summary>How a library item is looked up in Radarr or Sonarr.</summary>
+/// <summary>How a library item is looked up in jellyboost-grab.</summary>
 public static class ReleasesTitleQuery
 {
-    /// <summary>Builds the lookup of the title of a file: provider ids of the movie, or of the series of an episode, and the STS path.</summary>
+    /// <summary>Builds the lookup of the title of a file: the TMDB id of the movie, or of the series of an episode, and the STS path.</summary>
     /// <param name="library">The library.</param>
     /// <param name="file">The file.</param>
-    /// <returns>The app and the query; null when the item is gone or is not a movie or an episode.</returns>
-    public static (string App, ArrTitleQuery Query)? For(ILibraryManager library, ReleasesFile file)
+    /// <returns>The kind and the query; null when the item is gone or is not a movie or an episode.</returns>
+    public static (string Kind, GrabTitleQuery Query)? For(ILibraryManager library, ReleasesFile file)
     {
         var item = library.GetItemById(file.ItemId);
         if (item is Episode episode)
         {
             var series = library.GetItemById(episode.SeriesId);
-            int? tvdb = int.TryParse(series?.GetProviderId(MetadataProvider.Tvdb), out var t) ? t : null;
-            return ("sonarr", new ArrTitleQuery(ArrServiceKind.Sonarr, null, null, tvdb, file.StsPath));
+            int? tmdb = int.TryParse(series?.GetProviderId(MetadataProvider.Tmdb), out var t) ? t : null;
+            return ("series", new GrabTitleQuery("series", tmdb, file.StsPath));
         }
 
         if (item is Video video)
         {
             int? tmdb = int.TryParse(video.GetProviderId(MetadataProvider.Tmdb), out var m) ? m : null;
-            return ("radarr", new ArrTitleQuery(ArrServiceKind.Radarr, tmdb, video.GetProviderId(MetadataProvider.Imdb), null, file.StsPath));
+            return ("movie", new GrabTitleQuery("movie", tmdb, file.StsPath));
         }
 
         return null;
     }
 
-    /// <summary>Gets the key a title is cached under: app and provider id, or null when the title has no provider id.</summary>
-    /// <param name="app">radarr or sonarr.</param>
+    /// <summary>Gets the key a title is cached under: kind and TMDB id, or null when the title has no TMDB id.</summary>
+    /// <param name="kind">movie or series.</param>
     /// <param name="query">The lookup.</param>
-    /// <returns>For example <c>radarr:tmdb:603</c>.</returns>
-    public static string? KeyOf(string app, ArrTitleQuery query)
-        => query.TmdbId is > 0 ? $"{app}:tmdb:{query.TmdbId}"
-            : !string.IsNullOrEmpty(query.ImdbId) ? $"{app}:imdb:{query.ImdbId}"
-            : query.TvdbId is > 0 ? $"{app}:tvdb:{query.TvdbId}"
-            : null;
+    /// <returns>For example <c>movie:tmdb:603</c>.</returns>
+    public static string? KeyOf(string kind, GrabTitleQuery query)
+        => query.TmdbId is > 0 ? $"{kind}:tmdb:{query.TmdbId}" : null;
 }
 
 /// <summary>
-/// The original language of a title from Radarr or Sonarr, asked once per title: kept in memory and in <c>jellyboost.db</c>
-/// (<c>ReleasesTitleLanguages</c>). Jellyfin's own metadata does not carry the original language, so without the arr the
-/// language is unknown. An answer is final; "unknown" is only remembered for a few minutes, so the arr is not asked for every
+/// The original language of a title from jellyboost-grab, asked once per title: kept in memory and in <c>jellyboost.db</c>
+/// (<c>ReleasesTitleLanguages</c>). Jellyfin's own metadata does not carry the original language, so without the service the
+/// language is unknown. An answer is final; "unknown" is only remembered for a few minutes, so the service is not asked for every
 /// file of a series.
 /// </summary>
 public sealed class TitleLanguageCache : ITitleLanguageSource, IDisposable
@@ -86,20 +83,20 @@ public sealed class TitleLanguageCache : ITitleLanguageSource, IDisposable
     private readonly SemaphoreSlim _lookup = new(1, 1);
     private readonly ILibraryManager _library;
     private readonly JellyboostDatabase _database;
-    private readonly IArrArchiveClient? _arr;
+    private readonly IGrabArchiveClient? _grab;
     private readonly ILogger<TitleLanguageCache> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="TitleLanguageCache"/> class.</summary>
     /// <param name="library">The library.</param>
     /// <param name="database">The Jellyboost database.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="arr">The Radarr/Sonarr client, when registered.</param>
-    public TitleLanguageCache(ILibraryManager library, JellyboostDatabase database, ILogger<TitleLanguageCache> logger, IArrArchiveClient? arr = null)
+    /// <param name="grab">The jellyboost-grab client, when registered.</param>
+    public TitleLanguageCache(ILibraryManager library, JellyboostDatabase database, ILogger<TitleLanguageCache> logger, IGrabArchiveClient? grab = null)
     {
         _library = library;
         _database = database;
         _logger = logger;
-        _arr = arr;
+        _grab = grab;
     }
 
     /// <inheritdoc />
@@ -113,9 +110,9 @@ public sealed class TitleLanguageCache : ITitleLanguageSource, IDisposable
             return null;
         }
 
-        var (app, query) = title;
+        var (kind, query) = title;
 
-        var key = ReleasesTitleQuery.KeyOf(app, query) ?? $"{app}:path:{System.IO.Path.GetDirectoryName(file.StsPath)}";
+        var key = ReleasesTitleQuery.KeyOf(kind, query) ?? $"{kind}:path:{System.IO.Path.GetDirectoryName(file.StsPath)}";
         if (Remembered(key, out var known))
         {
             return known;
@@ -135,17 +132,17 @@ public sealed class TitleLanguageCache : ITitleLanguageSource, IDisposable
                 return stored;
             }
 
-            if (_arr is null)
+            if (_grab is null)
             {
                 return null;
             }
 
-            ArrTitleInfo? info;
+            GrabTitleInfo? info;
             try
             {
-                info = await _arr.FindTitleAsync(query, ct).ConfigureAwait(false);
+                info = await _grab.FindTitleAsync(query, ct).ConfigureAwait(false);
             }
-            catch (ArrUnavailableException e)
+            catch (GrabUnavailableException e)
             {
                 _logger.LogInformation("Original language of {Key} unknown: {Reason}", key, e.Message);
                 _memory[key] = (null, DateTime.UtcNow + UnreachableFor);
@@ -236,7 +233,7 @@ public sealed class TitleLanguageCache : ITitleLanguageSource, IDisposable
 
 /// <summary>
 /// Measures a file from the audio and subtitle tracks Jellyfin stored in its database (never the file, which may be on the
-/// archive disk), with the rules of arr-releases (<see cref="ReleaseTiers"/>).
+/// archive disk), with the tier rules of jellyboost-grab (<see cref="ReleaseTiers"/>).
 /// </summary>
 public sealed class LocalTierSource : ILocalTierSource
 {
@@ -279,7 +276,7 @@ public sealed class LocalTierSource : ILocalTierSource
         var episode = item as Episode;
         return new ReleasesItem
         {
-            App = episode is null ? "radarr" : "sonarr",
+            Kind = episode is null ? "movie" : "series",
             Id = 0,
             Title = episode is null ? item.Name : episode.Name,
             SeriesTitle = episode?.SeriesName,

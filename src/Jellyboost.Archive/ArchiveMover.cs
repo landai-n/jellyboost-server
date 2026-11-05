@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Data.Entities;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -148,7 +148,7 @@ public sealed class ArchiveMover
     private readonly IServiceProvider _services;
     private readonly ILogger<ArchiveMover> _logger;
     private readonly ConcurrentDictionary<Guid, byte> _draining = new();
-    private readonly ConcurrentDictionary<Guid, DateTime> _arrRetryAt = new();
+    private readonly ConcurrentDictionary<Guid, DateTime> _grabRetryAt = new();
     private readonly Stopwatch _throttleClock = Stopwatch.StartNew();
     private long _throttleBytes;
     private double _throttleStart;
@@ -166,7 +166,7 @@ public sealed class ArchiveMover
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="readers">The reader registry.</param>
     /// <param name="disk">The disk info.</param>
-    /// <param name="services">The service provider (the arr client is optional).</param>
+    /// <param name="services">The service provider (the jellyboost-grab client is optional).</param>
     /// <param name="logger">The logger.</param>
     public ArchiveMover(
         ArchiveInventory inventory,
@@ -207,7 +207,7 @@ public sealed class ArchiveMover
     /// <summary>Gets the files whose old copy still waits for its readers.</summary>
     public IReadOnlyCollection<Guid> DrainingFiles => _draining.Keys.ToArray();
 
-    private IArrArchiveClient? Arr => _services.GetService<IArrArchiveClient>();
+    private IGrabArchiveClient? Grab => _services.GetService<IGrabArchiveClient>();
 
     // ------------------------------------------------------------------ queue interface
 
@@ -376,7 +376,7 @@ public sealed class ArchiveMover
     // ------------------------------------------------------------------ archive
 
     /// <summary>
-    /// Archives one file: copy to LTS, verify, swap, repoint the items, unmonitor in the arr, and drain when no reader holds
+    /// Archives one file: copy to LTS, verify, swap, repoint the items, stop wanting it in jellyboost-grab, and drain when no reader holds
     /// the STS copy. Cleans up and rethrows on failure before the swap.
     /// </summary>
     /// <param name="job">The job, if it comes from the queue.</param>
@@ -459,7 +459,7 @@ public sealed class ArchiveMover
             _readers.NoteLtsActivity();
             await CopyAndVerifyAsync(plans, job, fileId, total, MoverPoints.ArchiveCopying, MoverPoints.ArchiveCopied, MoverPoints.ArchiveVerified, cancellationToken).ConfigureAwait(false);
 
-            // the first snapshot only; the arr state must be recorded before it is changed
+            // the first snapshot only; the state in jellyboost-grab must be recorded before it is changed
             snapshotJson = await SnapshotAsync(fileId, ids, stsPath, cancellationToken).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -522,7 +522,7 @@ public sealed class ArchiveMover
 
     /// <summary>
     /// Restores one file: copy back to STS (merging into the existing folder), verify, swap, repoint the items, re-monitor in
-    /// the arr, and drain the LTS copy once no reader holds it.
+    /// jellyboost-grab, and drain the LTS copy once no reader holds it.
     /// </summary>
     /// <param name="job">The job, if it comes from the queue.</param>
     /// <param name="fileId">The file id.</param>
@@ -604,7 +604,7 @@ public sealed class ArchiveMover
 
         await PointAsync(MoverPoints.RestoreSwapped, job, fileId, total, CancellationToken.None).ConfigureAwait(false);
         _draining[fileId] = 0;
-        await ArrRestoreSafeAsync(fileId).ConfigureAwait(false);
+        await GrabRestoreSafeAsync(fileId).ConfigureAwait(false);
         await TryDrainAsync(fileId).ConfigureAwait(false);
         return _inventory.GetByFile(fileId)!;
     }
@@ -827,25 +827,25 @@ public sealed class ArchiveMover
         return n;
     }
 
-    // ------------------------------------------------------------------ arr
+    // ------------------------------------------------------------------ jellyboost-grab
 
     /// <summary>
-    /// Retries the arr work that was skipped because the arr was down: the missing snapshot, the unmonitor after an archive,
+    /// Retries the jellyboost-grab work that was skipped because the service was down: the missing snapshot, the unmonitor after an archive,
     /// the re-monitor after a restore. Never throws.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The number of rows touched.</returns>
-    public async Task<int> ReconcileArrAsync(CancellationToken cancellationToken)
+    public async Task<int> ReconcileGrabAsync(CancellationToken cancellationToken)
     {
         var n = 0;
-        if (Arr is null)
+        if (Grab is null)
         {
             return 0;
         }
 
         foreach (var row in _inventory.All().Where(r => r.ArrSnapshot is not null))
         {
-            if (_arrRetryAt.TryGetValue(row.FileId, out var at) && at > DateTime.UtcNow)
+            if (_grabRetryAt.TryGetValue(row.FileId, out var at) && at > DateTime.UtcNow)
             {
                 continue;
             }
@@ -858,12 +858,12 @@ public sealed class ArchiveMover
                 }
                 else if (row.Tier is StorageTier.Sts or StorageTier.StsDraining)
                 {
-                    n += await ArrRestoreSafeAsync(row.FileId).ConfigureAwait(false) ? 1 : 0;
+                    n += await GrabRestoreSafeAsync(row.FileId).ConfigureAwait(false) ? 1 : 0;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex, "Arr reconcile for {File} failed", row.FileId);
+                _logger.LogWarning(ex, "jellyboost-grab reconcile for {File} failed", row.FileId);
             }
         }
 
@@ -874,12 +874,12 @@ public sealed class ArchiveMover
 
     private async Task<string?> SnapshotAsync(Guid fileId, Guid[] itemIds, string stsPath, CancellationToken ct)
     {
-        var arr = Arr;
+        var grab = Grab;
         var row = _inventory.GetByFile(fileId);
-        var existing = ArrSnapshotJson.Deserialize(row?.ArrSnapshot);
-        if (arr is null || existing is { Captured: true })
+        var existing = GrabSnapshotJson.Deserialize(row?.ArrSnapshot);
+        if (grab is null || existing is { Captured: true })
         {
-            return null; // never snapshot over the first one: the arr already looks unmonitored afterwards
+            return null; // never snapshot over the first one: the title already looks unwanted afterwards
         }
 
         var target = existing?.Target ?? BuildTarget(itemIds, stsPath);
@@ -888,33 +888,33 @@ public sealed class ArchiveMover
             return null;
         }
 
-        ArrSnapshot snapshot;
+        GrabSnapshot snapshot;
         try
         {
-            snapshot = await arr.SnapshotAsync(target, ct).ConfigureAwait(false);
+            snapshot = await grab.SnapshotAsync(target, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Arr snapshot failed; archiving proceeds");
-            snapshot = new ArrSnapshot { Captured = false, SkipReason = ArrSkipReason.Unreachable, SkipMessage = ex.Message, CreatedAt = DateTimeOffset.UtcNow, Target = target };
+            _logger.LogWarning(ex, "jellyboost-grab snapshot failed; archiving proceeds");
+            snapshot = new GrabSnapshot { Captured = false, SkipReason = GrabSkipReason.Unreachable, SkipMessage = ex.Message, CreatedAt = DateTimeOffset.UtcNow, Target = target };
         }
 
-        return ArrSnapshotJson.Serialize(snapshot);
+        return GrabSnapshotJson.Serialize(snapshot);
     }
 
-    private ArrTarget? BuildTarget(Guid[] itemIds, string stsPath) => ArrTargetBuilder.Build(_libraryManager, itemIds, stsPath);
+    private GrabTarget? BuildTarget(Guid[] itemIds, string stsPath) => GrabTargetBuilder.Build(_libraryManager, itemIds, stsPath);
 
     private async Task<bool> UnmonitorSafeAsync(Guid fileId)
     {
-        var arr = Arr;
+        var grab = Grab;
         var row = _inventory.GetByFile(fileId);
-        var snapshot = ArrSnapshotJson.Deserialize(row?.ArrSnapshot);
-        if (arr is null || row is null || snapshot is null)
+        var snapshot = GrabSnapshotJson.Deserialize(row?.ArrSnapshot);
+        if (grab is null || row is null || snapshot is null)
         {
             return false;
         }
 
-        _arrRetryAt[fileId] = DateTime.UtcNow + _options.ArrRetryInterval;
+        _grabRetryAt[fileId] = DateTime.UtcNow + _options.GrabRetryInterval;
         try
         {
             if (!snapshot.Captured)
@@ -924,7 +924,7 @@ public sealed class ArchiveMover
                     return false;
                 }
 
-                snapshot = await arr.SnapshotAsync(snapshot.Target).ConfigureAwait(false); // a skipped snapshot is retried, the first captured one never
+                snapshot = await grab.SnapshotAsync(snapshot.Target).ConfigureAwait(false); // a skipped snapshot is retried, the first captured one never
                 await PersistSnapshotAsync(fileId, snapshot).ConfigureAwait(false);
                 if (!snapshot.Captured)
                 {
@@ -934,33 +934,33 @@ public sealed class ArchiveMover
 
             if (snapshot.Unmonitored)
             {
-                _arrRetryAt.TryRemove(fileId, out _);
+                _grabRetryAt.TryRemove(fileId, out _);
                 return false;
             }
 
-            var result = await arr.UnmonitorAsync(snapshot).ConfigureAwait(false);
-            if (result.Outcome == ArrOutcome.Done)
+            var result = await grab.UnmonitorAsync(snapshot).ConfigureAwait(false);
+            if (result.Outcome == GrabOutcome.Done)
             {
                 await PersistSnapshotAsync(fileId, result.Snapshot with { Unmonitored = true }).ConfigureAwait(false);
-                _arrRetryAt.TryRemove(fileId, out _);
+                _grabRetryAt.TryRemove(fileId, out _);
                 return true;
             }
 
-            _logger.LogInformation("Arr unmonitor skipped for {File}: {Reason}; retried later", fileId, result.Message ?? result.Reason?.ToString());
+            _logger.LogInformation("jellyboost-grab unmonitor skipped for {File}: {Reason}; retried later", fileId, result.Message ?? result.Reason?.ToString());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Arr unmonitor for {File} failed; retried later", fileId);
+            _logger.LogWarning(ex, "jellyboost-grab unmonitor for {File} failed; retried later", fileId);
         }
 
         return false;
     }
 
-    private async Task<bool> ArrRestoreSafeAsync(Guid fileId)
+    private async Task<bool> GrabRestoreSafeAsync(Guid fileId)
     {
-        var arr = Arr;
+        var grab = Grab;
         var row = _inventory.GetByFile(fileId);
-        var snapshot = ArrSnapshotJson.Deserialize(row?.ArrSnapshot);
+        var snapshot = GrabSnapshotJson.Deserialize(row?.ArrSnapshot);
         if (row is null || row.ArrSnapshot is null)
         {
             return false;
@@ -968,38 +968,38 @@ public sealed class ArchiveMover
 
         if (snapshot is null || !snapshot.Captured || !snapshot.Unmonitored)
         {
-            await _inventory.MutateAsync(fileId, r => r.ArrSnapshot = null, CancellationToken.None).ConfigureAwait(false); // nothing was changed in the arr
+            await _inventory.MutateAsync(fileId, r => r.ArrSnapshot = null, CancellationToken.None).ConfigureAwait(false); // nothing was changed in jellyboost-grab
             return false;
         }
 
-        if (arr is null)
+        if (grab is null)
         {
             return false;
         }
 
-        _arrRetryAt[fileId] = DateTime.UtcNow + _options.ArrRetryInterval;
+        _grabRetryAt[fileId] = DateTime.UtcNow + _options.GrabRetryInterval;
         try
         {
-            var result = await arr.RestoreAsync(snapshot).ConfigureAwait(false);
-            if (result.Outcome == ArrOutcome.Done)
+            var result = await grab.RestoreAsync(snapshot).ConfigureAwait(false);
+            if (result.Outcome == GrabOutcome.Done)
             {
                 await _inventory.MutateAsync(fileId, r => r.ArrSnapshot = null, CancellationToken.None).ConfigureAwait(false);
-                _arrRetryAt.TryRemove(fileId, out _);
+                _grabRetryAt.TryRemove(fileId, out _);
                 return true;
             }
 
-            _logger.LogInformation("Arr restore skipped for {File}: {Reason}; retried later", fileId, result.Message ?? result.Reason?.ToString());
+            _logger.LogInformation("jellyboost-grab restore skipped for {File}: {Reason}; retried later", fileId, result.Message ?? result.Reason?.ToString());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Arr restore for {File} failed; retried later", fileId);
+            _logger.LogWarning(ex, "jellyboost-grab restore for {File} failed; retried later", fileId);
         }
 
         return false;
     }
 
-    private Task PersistSnapshotAsync(Guid fileId, ArrSnapshot snapshot)
-        => _inventory.MutateAsync(fileId, r => r.ArrSnapshot = ArrSnapshotJson.Serialize(snapshot), CancellationToken.None);
+    private Task PersistSnapshotAsync(Guid fileId, GrabSnapshot snapshot)
+        => _inventory.MutateAsync(fileId, r => r.ArrSnapshot = GrabSnapshotJson.Serialize(snapshot), CancellationToken.None);
 
     // ------------------------------------------------------------------ internals: files
 

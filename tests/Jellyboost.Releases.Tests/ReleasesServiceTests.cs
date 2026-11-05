@@ -1,4 +1,6 @@
-using System.Net;
+using Jellyboost.Archive.Grab;
+using Jellyboost.Grab;
+using Jellyboost.Grab.Tests;
 using Jellyboost.Releases;
 using Xunit;
 
@@ -7,23 +9,27 @@ namespace Jellyboost.Releases.Tests;
 public sealed class ReleasesServiceTests : IDisposable
 {
     private const string Sts = "/library/movies/A/A.mkv";
-    private readonly FakeReleasesHandler _http = new();
+    private const string Other = "/library/movies/B/B.mkv";
 
-    public void Dispose() => _http.Dispose();
-
+    private readonly FakeGrab _grab = new();
     private readonly FakeFiles _files = new();
     private readonly FixedConnection _conn = new();
     private readonly Guid _id = Guid.NewGuid();
 
-    private ReleasesService Service() => new(Make.Client(_http, _conn), _files, _conn);
+    public void Dispose() => _grab.Dispose();
 
-    private static ReleasesFile File(string sts, bool archived = false, Jellyboost.Archive.Arr.ArrSnapshot? snap = null) => new(Guid.NewGuid(), "A", sts, archived, snap);
+    private ReleasesService Service(ILocalTierSource? local = null, IReleasesPreparation? prep = null) => Make.Service(_grab, _files, _conn, local, prep);
+
+    private static ReleasesFile File(string sts, bool archived = false, GrabSnapshot? snap = null) => new(Guid.NewGuid(), "A", sts, archived, snap);
+
+    private static ReleasesItem Measured(int tier, int? effective = null, string kind = "movie", string title = "A")
+        => new() { Kind = kind, Title = title, Tier = tier, EffectiveTier = effective ?? tier, Dub = new ReleasesDub { Status = "unknown" } };
 
     [Fact]
     public async Task Get_SummarisesTheTier_AndListsBetterOnes()
     {
         _files.Files = [File(Sts)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 5, 4, 4) + "]}");
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 4);
 
         var view = (await Service().GetAsync(_id, default))!;
 
@@ -33,13 +39,16 @@ public sealed class ReleasesServiceTests : IDisposable
         Assert.Equal(4, view.Summary.WorstTier);
         Assert.Equal("standard", view.Ladder);
         Assert.Equal(new Dictionary<string, int> { ["4"] = 1 }, view.Summary.ByTier);
+        Assert.Equal("movie", Assert.Single(view.Items).Kind);
     }
 
     [Fact]
     public async Task Get_FrenchLadder_AndUnknownTier()
     {
         _files.Files = [File(Sts)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 5, null, null, lang: "French") + "]}");
+        var movie = _grab.AddMovie(5, 603, "A", path: Sts, language: "french");
+        _grab.Files[5][0].Tier = null;
+        movie.Tier = null;
 
         var view = (await Service().GetAsync(_id, default))!;
 
@@ -55,21 +64,21 @@ public sealed class ReleasesServiceTests : IDisposable
         _files.Files = null;
         Assert.Null(await Service().GetAsync(_id, default));
 
+        _files.Files = [File(Sts)];
         _conn.Connection = null;
-        var e = await Assert.ThrowsAsync<ReleasesException>(() => Service().GetAsync(_id, default));
-        Assert.Equal(ReleasesFailure.NotConfigured, e.Failure);
-        Assert.Empty(_http.Requests);
+        var e = await Assert.ThrowsAsync<GrabException>(() => Service().GetAsync(_id, default));
+        Assert.Equal(GrabFailure.NotConfigured, e.Failure);
+        Assert.Empty(_grab.Requests);
     }
 
     [Fact]
     public async Task ArchivedFile_SendsOnlyTheStsPath_AndFallsBackToTheSnapshotTier()
     {
-        _files.Files = [File(Sts, true, Make.Snapshot(Sts, "radarr", 5, 3))];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
+        _files.Files = [File(Sts, true, Make.Snapshot(Sts, "movie", 5, 3))];
 
         var view = (await Service().GetAsync(_id, default))!;
 
-        Assert.All(_http.Requests, r => Assert.Contains(Sts, r.Body));
+        Assert.All(_grab.Requests.Where(r => r.Path == "/lookup"), r => Assert.Contains(Sts, r.Body));
         Assert.Equal("snapshot", view.Source);
         Assert.Equal(1, view.ArchivedCount);
         var t = Assert.Single(view.Items);
@@ -79,10 +88,10 @@ public sealed class ReleasesServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LiveItemWins_OverTheSnapshotOfTheSameItem()
+    public async Task LiveItemWins_OverTheSnapshotOfTheSameFile()
     {
-        _files.Files = [File(Sts, true, Make.Snapshot(Sts, "radarr", 5, 4))];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 5, 2, 2) + "]}");
+        _files.Files = [File(Sts, true, Make.Snapshot(Sts, "movie", 500, 4))];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 2); // its file is 500, the one the snapshot remembers
 
         var view = (await Service().GetAsync(_id, default))!;
 
@@ -92,76 +101,81 @@ public sealed class ReleasesServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_StartsWalksForStsPaths_AndReportsNewAndRunning()
+    public async Task Search_StartsASearchForTheStsPath_AndReportsStartedAndRunning()
     {
-        _files.Files = [File(Sts, true)];
-        var polled = 0;
-        _http.Handler = (route, _) => route switch
-        {
-            "POST /lookup" => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 5, 4, 4, polled++ > 0 ? Make.Walk(7, "queued") : null) + "]}"),
-            "POST /walks" => (HttpStatusCode.Created, """{"walks":[{"id":7,"created":true},{"id":8,"created":false}]}"""),
-            _ => (HttpStatusCode.NotFound, "{}"),
-        };
+        _files.Files = [File(Sts, true), File(Other)];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 4);
+        _grab.AddMovie(6, 604, "B", path: Other, tier: 4);
+        _grab.Downloads.Add(Make.Upgrade(8, 6));
 
         var (outcome, result) = (await Service().SearchAsync(_id, default))!.Value;
 
         Assert.Equal(ReleasesSearchOutcome.Started, outcome);
         Assert.Equal((1, 1), (result!.Started, result.AlreadyRunning));
         Assert.Equal(1, result.Item.Summary.ActiveWalks);
-        Assert.All(_http.Requests.Where(r => r.Path == "/walks"), r => Assert.Contains(Sts, r.Body));
+        var search = Assert.Single(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+        Assert.Equal("/titles/5/search", search.Path);
+        Assert.DoesNotContain(_grab.Requests, r => r.Body.Contains("lts", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Search_SaysWhenThereIsNothingBetter()
+    {
+        _files.Files = [File(Sts)];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 4);
+        _grab.SearchOutcome = "nothing-better";
+
+        var (_, result) = (await Service().SearchAsync(_id, default))!.Value;
+
+        Assert.Equal((0, 0, 1), (result!.Started, result.AlreadyRunning, result.NothingBetter));
     }
 
     [Fact]
     public async Task Search_AtBestTier_DoesNotStartAnything()
     {
         _files.Files = [File(Sts)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 5, 1, 1) + "]}");
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 1);
 
         var (outcome, _) = (await Service().SearchAsync(_id, default))!.Value;
 
         Assert.Equal(ReleasesSearchOutcome.AlreadyBest, outcome);
-        Assert.DoesNotContain(_http.Requests, r => r.Path == "/walks");
+        Assert.DoesNotContain(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task Search_NoFiles_AndUnknownArchivedFile()
+    public async Task Search_NoFiles_AndUnknownFile()
     {
         _files.Files = [];
         Assert.Equal(ReleasesSearchOutcome.NoFiles, (await Service().SearchAsync(_id, default))!.Value.Outcome);
 
-        _files.Files = [File(Sts, true)];
-        _http.Handler = (route, _) => route == "POST /lookup" ? (HttpStatusCode.OK, """{"items":[]}""") : (HttpStatusCode.NotFound, """{"error":"no Radarr / Sonarr file at these paths"}""");
-        var e = await Assert.ThrowsAsync<ReleasesException>(() => Service().SearchAsync(_id, default));
-        Assert.Equal(ReleasesFailure.NotFound, e.Failure);
+        // a file jellyboost-grab does not know, whose tier nobody measured, is searched and refused
+        _files.Files = [File(Sts)];
+        var e = await Assert.ThrowsAsync<GrabException>(() => Service().SearchAsync(_id, default));
+        Assert.Equal(GrabFailure.NotFound, e.Failure);
     }
 
     [Fact]
     public async Task Cancel_CancelsEachActiveWalkOnce()
     {
-        _files.Files = [File(Sts), File("/library/movies/B/B.mkv")];
-        _http.Handler = (route, _) => route switch
-        {
-            "POST /lookup" => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("sonarr", 1, 4, 4, Make.Walk(7, "downloading")) + "," + Make.Item("sonarr", 2, 4, 4, Make.Walk(7, "downloading")) + "," + Make.Item("sonarr", 3, 4, 4, Make.Walk(2, "done")) + "]}"),
-            "DELETE /walks/7" => (HttpStatusCode.OK, "{}"),
-            _ => (HttpStatusCode.NotFound, "{}"),
-        };
+        _files.Files = [File(Sts), File(Other)];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 4);
+        _grab.AddMovie(6, 604, "B", path: Other, tier: 4);
+        _grab.Downloads.Add(Make.Upgrade(7, 5));
+        _grab.Downloads.Add(Make.Upgrade(8, 6));
+        _grab.Downloads.Add(new GrabDownload { Id = 2, TitleId = 5, Purpose = "upgrade", State = "imported" });
 
-        Assert.Equal(1, await Service().CancelAsync(_id, default));
-        Assert.Single(_http.Requests, r => r.Method == HttpMethod.Delete);
+        Assert.Equal(2, await Service().CancelAsync(_id, default));
+
+        Assert.Equal(["DELETE /downloads/7", "DELETE /downloads/8"], _grab.Requests.Where(r => r.Method == "DELETE").Select(r => r.Route).Order());
+        Assert.Equal(2, Assert.Single(_grab.Downloads).Id); // the finished one is left alone
     }
 
-    // ---- tiers without arr-releases
-
-    private ReleasesService Service(ILocalTierSource? local, IReleasesPreparation? prep = null) => new(Make.Client(_http, _conn), _files, _conn, local, prep);
-
-    private static ReleasesItem Measured(int tier, int? effective = null, string app = "radarr", string title = "A")
-        => new() { App = app, Title = title, Tier = tier, EffectiveTier = effective ?? tier, Dub = new ReleasesDub { Status = "unknown" } };
+    // ---- tiers without jellyboost-grab
 
     [Fact]
-    public async Task Get_FileArrReleasesDoesNotKnow_IsMeasuredLocally()
+    public async Task Get_FileJellyboostGrabDoesNotKnow_IsMeasuredLocally()
     {
         _files.Files = [File(Sts, true)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
         var local = new FakeLocal { [Sts] = Measured(4) };
 
         var view = (await Service(local).GetAsync(_id, default))!;
@@ -178,10 +192,9 @@ public sealed class ReleasesServiceTests : IDisposable
     [Fact]
     public async Task Get_SnapshotBeatsMeasure_AndLiveBeatsBoth()
     {
-        var snapshotted = File(Sts, true, Make.Snapshot(Sts, "radarr", 5, 3));
-        var other = File("/library/movies/B/B.mkv", true);
+        var snapshotted = File(Sts, true, Make.Snapshot(Sts, "movie", 5, 3));
+        var other = File(Other, true);
         _files.Files = [snapshotted, other];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
         var local = new FakeLocal { [Sts] = Measured(4), [other.StsPath] = Measured(5) };
 
         var view = (await Service(local).GetAsync(_id, default))!;
@@ -193,35 +206,25 @@ public sealed class ReleasesServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Get_OnlyFilesWithoutALiveItemAreMeasured_ByPathOrByCount()
+    public async Task Get_OnlyFilesJellyboostGrabDoesNotReport_AreMeasured()
     {
         var a = File("/media/series/S/S01E01.mkv");
         var b = File("/media/series/S/S01E02.mkv", true);
         _files.Files = [a, b];
-        var local = new FakeLocal { [a.StsPath] = Measured(1, app: "sonarr"), [b.StsPath] = Measured(4, app: "sonarr") };
-        var mapper = new Jellyboost.Archive.Arr.ArrPathMapper(() => new Jellyboost.Archive.Arr.ArrPathMapOptions(), new Jellyboost.Archive.Arr.ArrLtsGuard(() => null));
-        var service = new ReleasesService(Make.Client(_http, _conn), _files, _conn, local, null, mapper);
+        _grab.AddSeries(3, 77, "S", 1, 2, pathOf: (_, e) => e == 1 ? a.StsPath : null);
+        var local = new FakeLocal { [a.StsPath] = Measured(1, kind: "series"), [b.StsPath] = Measured(4, kind: "series") };
 
-        // the live item names the file by the arr's path
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[{\"app\":\"sonarr\",\"id\":9,\"path\":\"/tv/S/S01E01.mkv\",\"originalLanguage\":\"English\",\"tier\":2,\"effectiveTier\":2}]}");
-        var byPath = (await service.GetAsync(_id, default))!;
-        Assert.Equal("live", byPath.Source);
-        Assert.Equal(new[] { 2, 4 }, byPath.Items.Select(i => i.Tier!.Value).ToArray());
+        var view = (await Service(local).GetAsync(_id, default))!;
+
+        Assert.Equal("live", view.Source);
+        Assert.Equal(new[] { 2, 4 }, view.Items.Select(i => i.Tier!.Value).ToArray());
         Assert.Equal([b.StsPath], local.Asked);
-
-        // an item without a path stands for one unmatched file
-        local.Asked.Clear();
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("sonarr", 9, 2, 2) + "]}");
-        var byCount = (await service.GetAsync(_id, default))!;
-        Assert.Equal(2, byCount.Items.Length);
-        Assert.Single(local.Asked);
     }
 
     [Fact]
     public async Task Get_WithoutLocalSource_AFileNobodyKnowsHasNoTier()
     {
         _files.Files = [File(Sts, true)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
 
         var view = (await Service().GetAsync(_id, default))!;
 
@@ -233,7 +236,6 @@ public sealed class ReleasesServiceTests : IDisposable
     public async Task Get_UnprobedFile_StaysUnknown()
     {
         _files.Files = [File(Sts)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
 
         var view = (await Service(new FakeLocal()).GetAsync(_id, default))!;
 
@@ -243,12 +245,11 @@ public sealed class ReleasesServiceTests : IDisposable
     // ---- search on files of the archive disk
 
     [Fact]
-    public async Task Search_ArchivedFiles_AreRestoredFirst_AndNoWalkStartsYet()
+    public async Task Search_ArchivedFiles_AreRestoredFirst_AndNoSearchStartsYet()
     {
-        _files.Files = [File(Sts, true), File("/library/movies/B/B.mkv")];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
+        _files.Files = [File(Sts, true), File(Other)];
         var prep = new FakePreparation();
-        var local = new FakeLocal { [Sts] = Measured(4), ["/library/movies/B/B.mkv"] = Measured(4) };
+        var local = new FakeLocal { [Sts] = Measured(4), [Other] = Measured(4) };
         var user = Guid.NewGuid();
 
         var (outcome, result) = (await Service(local, prep).SearchAsync(_id, default, user))!.Value;
@@ -259,23 +260,22 @@ public sealed class ReleasesServiceTests : IDisposable
         Assert.Equal((2, 1), (result.Item.Preparing.Files, result.Item.Preparing.FilesReady));
         Assert.Equal("measured", result.Item.Source);
         Assert.Equal([(_id, user)], prep.Begun);
-        Assert.DoesNotContain(_http.Requests, r => r.Path == "/walks");
+        Assert.DoesNotContain(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Search_WhilePreparing_DoesNotBeginAgain_AndGetShowsThePhase()
     {
         _files.Files = [File(Sts, true)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
-        var prep = new FakePreparation { Phase = "waiting-for-arr" };
+        var prep = new FakePreparation { Phase = "waiting-for-grab" };
         prep.Pending.Add(_id);
 
         var (_, result) = (await Service(new FakeLocal { [Sts] = Measured(4) }, prep).SearchAsync(_id, default))!.Value;
         var view = (await Service(new FakeLocal(), prep).GetAsync(_id, default))!;
 
         Assert.Equal((0, 1), (result!.Started, result.AlreadyRunning));
-        Assert.Equal("waiting-for-arr", result.Item.Preparing!.Phase);
-        Assert.Equal("waiting-for-arr", view.Preparing!.Phase);
+        Assert.Equal("waiting-for-grab", result.Item.Preparing!.Phase);
+        Assert.Equal("waiting-for-grab", view.Preparing!.Phase);
         Assert.Empty(prep.Begun);
     }
 
@@ -283,7 +283,6 @@ public sealed class ReleasesServiceTests : IDisposable
     public async Task Search_ArchivedAtBestTier_IsAlreadyBest_WithoutRestoring()
     {
         _files.Files = [File(Sts, true)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
         var prep = new FakePreparation();
 
         var (outcome, _) = (await Service(new FakeLocal { [Sts] = Measured(1) }, prep).SearchAsync(_id, default))!.Value;
@@ -293,15 +292,10 @@ public sealed class ReleasesServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_NotArchived_GoesStraightToTheWalk_EvenWithPreparation()
+    public async Task Search_NotArchived_GoesStraightToTheSearch_EvenWithPreparation()
     {
         _files.Files = [File(Sts)];
-        _http.Handler = (route, _) => route switch
-        {
-            "POST /lookup" => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 5, 4, 4) + "]}"),
-            "POST /walks" => (HttpStatusCode.Created, """{"walks":[{"id":7,"created":true}]}"""),
-            _ => (HttpStatusCode.NotFound, "{}"),
-        };
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 4);
         var prep = new FakePreparation();
 
         var (outcome, result) = (await Service(new FakeLocal(), prep).SearchAsync(_id, default))!.Value;
@@ -316,7 +310,6 @@ public sealed class ReleasesServiceTests : IDisposable
     public async Task Cancel_DuringPreparation_CancelsThePendingSearch()
     {
         _files.Files = [File(Sts, true)];
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
         var prep = new FakePreparation();
         prep.Pending.Add(_id);
 
@@ -325,5 +318,15 @@ public sealed class ReleasesServiceTests : IDisposable
         Assert.Equal(1, cancelled);
         Assert.Equal([_id], prep.Cancelled);
         Assert.Empty(prep.Pending);
+    }
+
+    [Fact]
+    public void Coverage_IsByThePathJellyfinSees()
+    {
+        var files = new[] { File(Sts), File(Other), File("/library/movies/C/C.mkv/") };
+        var live = new[] { new ReleasesItem { Path = Sts }, new ReleasesItem { Path = "/library/movies/C/C.mkv" }, new ReleasesItem() };
+
+        Assert.Equal([true, false, true], ReleasesCoverage.Covered(files, live));
+        Assert.Equal([false, false, false], ReleasesCoverage.Covered(files, []));
     }
 }

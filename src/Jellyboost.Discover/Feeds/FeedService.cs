@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using Jellyboost.Abstractions;
-using Jellyboost.Discover.Arr;
+using Jellyboost.Discover.Grab;
 using Jellyboost.Discover.Clients;
 using Jellyboost.Discover.Configuration;
 using Jellyboost.Discover.Storage;
@@ -30,7 +30,7 @@ public class FeedService
     private const int TmdbParallelism = 12;
 
     private readonly TmdbClient _tmdb;
-    private readonly ArrLibrary _arr;
+    private readonly GrabLibrary _grab;
     private readonly StateStore _store;
     private readonly LibraryIndex _library;
     private readonly Func<JellyboostDiscoverConfiguration> _config;
@@ -47,11 +47,11 @@ public class FeedService
     private readonly WatchHistory _history;
     private readonly object _requestsLock = new();
 
-    public FeedService(TmdbClient tmdb, ArrLibrary arr, StateStore store, LibraryIndex library, WatchHistory history, Func<JellyboostDiscoverConfiguration> config, IServerConfigurationManager server, IUserMetadataLanguage userLanguages, ILogger<FeedService> logger)
+    public FeedService(TmdbClient tmdb, GrabLibrary grab, StateStore store, LibraryIndex library, WatchHistory history, Func<JellyboostDiscoverConfiguration> config, IServerConfigurationManager server, IUserMetadataLanguage userLanguages, ILogger<FeedService> logger)
     {
         _tmdb = tmdb;
         _history = history;
-        _arr = arr;
+        _grab = grab;
         _store = store;
         _forYou = new(store.LoadForYou());
         _library = library;
@@ -68,7 +68,7 @@ public class FeedService
         _recommendations.Clear();
         _forYou.Clear();
         _store.SaveForYou(new());
-        _arr.Invalidate();
+        _grab.Invalidate();
         _tmdb.InvalidateReference();
         _library.Invalidate();
     }
@@ -212,10 +212,10 @@ public class FeedService
             _lists[key] = (DateTime.UtcNow, raw);
         }
 
-        var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         return new JellyboostDiscoverRowPage
         {
-            Items = StatusOverlay.Apply(raw.Items, arr, _library.Get()),
+            Items = StatusOverlay.Apply(raw.Items, grab, _library.Get()),
             Page = raw.Page,
             TotalPages = raw.TotalPages,
             Week = raw.Week,
@@ -319,10 +319,10 @@ public class FeedService
             _lists[key] = (DateTime.UtcNow, raw);
         }
 
-        var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         return new JellyboostDiscoverRowPage
         {
-            Items = StatusOverlay.Apply(raw.Items, arr, _library.Get()),
+            Items = StatusOverlay.Apply(raw.Items, grab, _library.Get()),
             Page = raw.Page,
             TotalPages = raw.TotalPages,
         };
@@ -506,8 +506,8 @@ public class FeedService
         }
 
         // today's statuses (a title requested since may be there now), minus what was watched since
-        var fresh = StatusOverlay.Apply(page.Items, await _arr.GetAsync(ct).ConfigureAwait(false), _library.Get())
-            .Where(i => !history.Watched.Contains(ArrLibrary.Key(i.MediaType, i.TmdbId)));
+        var fresh = StatusOverlay.Apply(page.Items, await _grab.GetAsync(ct).ConfigureAwait(false), _library.Get())
+            .Where(i => !history.Watched.Contains(GrabLibrary.Key(i.MediaType, i.TmdbId)));
         return new JellyboostDiscoverRowPage { Items = (owned ? fresh : fresh.Where(i => i.Status is ItemStatus.Missing or ItemStatus.Requested)).ToList() };
     }
 
@@ -569,7 +569,7 @@ public class FeedService
             var keys = new List<string>();
             foreach (var r in lists[i])
             {
-                var key = ArrLibrary.Key(seeds[i].MediaType, r.Id);
+                var key = GrabLibrary.Key(seeds[i].MediaType, r.Id);
                 results.TryAdd(key, (r, seeds[i].MediaType));
                 keys.Add(key);
             }
@@ -577,7 +577,7 @@ public class FeedService
             recsBySeed[seeds[i].Key] = keys;
         }
 
-        var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         var library = _library.Get();
         // every match in the library is cheap to find; the others cost a provider lookup each
         var eligible = new List<JellyboostDiscoverItem>();
@@ -596,7 +596,7 @@ public class FeedService
             }
 
             var (result, mediaType) = results[c.Key];
-            var item = StatusOverlay.Apply(new[] { ToItem(result, mediaType) }, arr, library)[0];
+            var item = StatusOverlay.Apply(new[] { ToItem(result, mediaType) }, grab, library)[0];
             if (!owned && item.Status is not (ItemStatus.Missing or ItemStatus.Requested))
             {
                 continue;
@@ -691,9 +691,10 @@ public class FeedService
             return null;
         }
 
-        var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         var library = _library.Get();
-        var item = StatusOverlay.Apply(new[] { ToItem(d, mediaType) }, arr, library)[0];
+        var item = StatusOverlay.Apply(new[] { ToItem(d, mediaType) }, grab, library)[0];
+        var seasonsOf = mediaType == "tv" && grab.TryGetValue(GrabLibrary.Key("tv", tmdbId), out var known) ? await _grab.WithSeasonsAsync(known, ct).ConfigureAwait(false) : null;
 
         var cfg = _config();
         // only the services Discover is configured for, with their configured names
@@ -701,7 +702,7 @@ public class FeedService
         var serviceNames = cfg.EffectiveServices().Where(s => s.Enabled).GroupBy(s => s.ProviderId).ToDictionary(g => g.Key, g => g.First().Name);
         var seasons = d.Seasons?.Where(s => s.SeasonNumber > 0).OrderBy(s => s.SeasonNumber).ToList() ?? new();
         var seasonStatus = mediaType == "tv"
-            ? SeasonStatuses(seasons, arr.GetValueOrDefault(ArrLibrary.Key("tv", tmdbId)), item.JellyfinId is { } jf ? _library.SeasonEpisodes(jf) : new())
+            ? SeasonStatuses(seasons, seasonsOf, item.JellyfinId is { } jf ? _library.SeasonEpisodes(jf) : new())
             : new();
         return new JellyboostDiscoverDetailsResponse
         {
@@ -724,18 +725,18 @@ public class FeedService
 
     /// <summary>
     /// Per season: what Jellyfin has (all of TMDB's episodes = available, some = partial), else what
-    /// Sonarr has or is fetching.
+    /// jellyboost-grab has or is fetching.
     /// </summary>
-    internal static Dictionary<int, string> SeasonStatuses(IEnumerable<TmdbSeason> seasons, ArrMedia? sonarr, IReadOnlyDictionary<int, int> inJellyfin)
+    internal static Dictionary<int, string> SeasonStatuses(IEnumerable<TmdbSeason> seasons, GrabMedia? media, IReadOnlyDictionary<int, int> inJellyfin)
     {
         var result = new Dictionary<int, string>();
         foreach (var s in seasons)
         {
             var have = inJellyfin.GetValueOrDefault(s.SeasonNumber);
-            var arr = sonarr?.Seasons.FirstOrDefault(x => x.SeasonNumber == s.SeasonNumber);
-            var fromArr = arr is null ? ItemStatus.Missing : StatusOverlay.SeasonStatus(arr);
+            var known = media?.Seasons.FirstOrDefault(x => x.Season == s.SeasonNumber);
+            var fromGrab = known is null ? ItemStatus.Missing : StatusOverlay.SeasonStatus(known);
             result[s.SeasonNumber] = have > 0 && have >= s.EpisodeCount ? ItemStatus.Available
-                : fromArr != ItemStatus.Missing ? fromArr
+                : fromGrab != ItemStatus.Missing ? fromGrab
                 : have > 0 ? ItemStatus.Partial
                 : ItemStatus.Missing;
         }
@@ -744,37 +745,37 @@ public class FeedService
     }
 
     /// <summary>
-    /// Titles Radarr/Sonarr are downloading right now (most advanced first), wanted titles not
-    /// downloading yet, and the status of every known title. Cheap enough to poll: Radarr/Sonarr are
+    /// Titles jellyboost-grab is downloading right now (most advanced first), wanted titles not
+    /// downloading yet, and the status of every known title. Cheap enough to poll: jellyboost-grab is
     /// read every 30 s at most, the library every 5 min, titles every 24 h (per language). Titles are in the user's language
     /// (null: the household language).
     /// </summary>
     public async Task<JellyboostDiscoverLiveInfo> GetLiveAsync(string? jellyfinUserId, CancellationToken ct)
     {
-        var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         var library = _library.Get();
         var locale = LocaleFor(jellyfinUserId);
-        var live = new JellyboostDiscoverLiveInfo { Statuses = StatusOverlay.All(arr, library) };
+        var live = new JellyboostDiscoverLiveInfo { Statuses = StatusOverlay.All(grab, library) };
 
-        var active = arr.Values.Where(m => m.Queue.Count > 0).Select(m => (Type: m.MediaType, m.TmdbId)).ToList();
+        var active = grab.Values.Where(m => m.Queue.Count > 0).Select(m => (Type: m.MediaType, m.TmdbId)).ToList();
         var items = await HydrateAsync(active, locale, ct).ConfigureAwait(false);
-        live.Downloads = StatusOverlay.Apply(items.OfType<JellyboostDiscoverItem>(), arr, library)
+        live.Downloads = StatusOverlay.Apply(items.OfType<JellyboostDiscoverItem>(), grab, library)
             .Where(i => i.Download is not null)
             .OrderBy(i => i.Download!.Status == "downloading" ? 0 : 1)
             .ThenByDescending(i => i.Download!.Progress)
             .ToList();
 
-        live.Requests = await WantedAsync(arr, library, locale, ct).ConfigureAwait(false);
+        live.Requests = await WantedAsync(grab, library, locale, ct).ConfigureAwait(false);
         return live;
     }
 
-    /// <summary>Wanted titles (monitored, not there, not downloading) with where they stand; newest request first.</summary>
-    private async Task<List<JellyboostDiscoverItem>> WantedAsync(Dictionary<string, ArrMedia> arr, IReadOnlyDictionary<string, string> library, string locale, CancellationToken ct)
+    /// <summary>Wanted titles (not there, not downloading) with where they stand; newest request first.</summary>
+    private async Task<List<JellyboostDiscoverItem>> WantedAsync(Dictionary<string, GrabMedia> grab, IReadOnlyDictionary<string, string> library, string locale, CancellationToken ct)
     {
         var records = _store.LoadRequests();
         var now = DateTime.UtcNow;
-        var wanted = arr
-            .Where(p => StatusOverlay.StatusOf(p.Key, arr, library) != ItemStatus.Available)
+        var wanted = grab
+            .Where(p => StatusOverlay.StatusOf(p.Key, grab, library) != ItemStatus.Available)
             .Select(p => (p.Value, Request: RequestSummary.From(p.Value, records.GetValueOrDefault(p.Key), now)))
             .Where(p => p.Request is not null)
             .ToList();
@@ -784,7 +785,7 @@ public class FeedService
         {
             if (items[i] is { } item)
             {
-                var overlaid = StatusOverlay.Apply(new[] { item }, arr, library)[0];
+                var overlaid = StatusOverlay.Apply(new[] { item }, grab, library)[0];
                 overlaid.Request = wanted[i].Request;
                 result.Add(overlaid);
             }
@@ -794,8 +795,8 @@ public class FeedService
     }
 
     /// <summary>
-    /// Adds a title to Radarr/Sonarr (only the given seasons of a series; null = all) and starts
-    /// the search; throws <see cref="ServiceException"/> with a user-facing message.
+    /// Adds a title to jellyboost-grab (only the given seasons of a series; null = all) and has it searched; throws
+    /// <see cref="ServiceException"/> with a user-facing message.
     /// </summary>
     public async Task RequestAsync(string mediaType, int tmdbId, IReadOnlyList<int>? seasons, string jellyfinUserId, string? userName, CancellationToken ct)
     {
@@ -806,18 +807,14 @@ public class FeedService
 
         if (mediaType == "movie")
         {
-            await _arr.RequestMovieAsync(tmdbId, ct).ConfigureAwait(false);
+            await _grab.RequestMovieAsync(tmdbId, userName, ct).ConfigureAwait(false);
         }
         else
         {
-            var d = await CachedDetailsAsync("tv", tmdbId, Locale, ct).ConfigureAwait(false)
-                ?? throw new ServiceException(HttpStatusCode.NotFound, "TMDB does not know this series.");
-            var tvdb = d.ExternalIds?.TvdbId is > 0 ? d.ExternalIds.TvdbId.Value
-                : throw new ServiceException(HttpStatusCode.Conflict, "This series has no TVDB id on TMDB yet, so Sonarr cannot add it.");
-            await _arr.RequestSeriesAsync(tvdb, seasons, ct).ConfigureAwait(false);
+            await _grab.RequestSeriesAsync(tmdbId, seasons, userName, ct).ConfigureAwait(false);
         }
 
-        UpdateRecords(records => records[ArrLibrary.Key(mediaType, tmdbId)] = new RequestRecord
+        UpdateRecords(records => records[GrabLibrary.Key(mediaType, tmdbId)] = new RequestRecord
         {
             UserId = jellyfinUserId,
             UserName = userName,
@@ -827,7 +824,7 @@ public class FeedService
     }
 
     /// <summary>
-    /// Searches again for a wanted title Radarr/Sonarr did not find (series: the given seasons, null
+    /// Searches again for a wanted title jellyboost-grab did not find (series: the given seasons, null
     /// or empty = every wanted one); keeps who requested it and shows it as searching again.
     /// </summary>
     public async Task SearchAgainAsync(string mediaType, int tmdbId, IReadOnlyList<int>? seasons, string jellyfinUserId, CancellationToken ct)
@@ -837,16 +834,16 @@ public class FeedService
             throw new ServiceException(HttpStatusCode.Forbidden, "You are not allowed to request titles: ask an administrator.");
         }
 
-        var key = ArrLibrary.Key(mediaType, tmdbId);
-        var arr = await _arr.GetAsync(ct).ConfigureAwait(false);
-        if (!arr.TryGetValue(key, out var media) || RequestSummary.From(media, null, DateTime.UtcNow) is null)
+        var key = GrabLibrary.Key(mediaType, tmdbId);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
+        if (!grab.TryGetValue(key, out var media) || RequestSummary.From(media, null, DateTime.UtcNow) is null)
         {
             throw new ServiceException(HttpStatusCode.Conflict, "This title is not waiting for a download.");
         }
 
         if (mediaType == "tv" && seasons is { Count: > 0 })
         {
-            var wanted = media.Wanted.Select(s => s.SeasonNumber).ToHashSet();
+            var wanted = media.WantedSeasons.Select(s => s.Season).ToHashSet();
             var other = seasons.Where(n => !wanted.Contains(n)).ToList();
             if (other.Count > 0)
             {
@@ -855,7 +852,7 @@ public class FeedService
             }
         }
 
-        await _arr.SearchAsync(media, mediaType == "tv" ? seasons : null, ct).ConfigureAwait(false);
+        await _grab.SearchAsync(media, mediaType == "tv" ? seasons : null, ct).ConfigureAwait(false);
         UpdateRecords(records =>
         {
             var r = records.GetValueOrDefault(key) ?? new RequestRecord { At = media.Added ?? DateTime.UtcNow };
