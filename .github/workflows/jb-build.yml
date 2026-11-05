@@ -5,6 +5,11 @@ name: Jellyboost build
 #   gh workflow run jb-build.yml -R landai-n/jellyboost-server --ref v10.11.11-jb.N
 on:
   workflow_dispatch:
+    inputs:
+      force_cloud:
+        description: Use GitHub-hosted Ubuntu instead of a local VM
+        type: boolean
+        default: false
 
 concurrency:
   group: jb-build-${{ github.ref }}
@@ -14,10 +19,17 @@ permissions:
   contents: read
 
 jobs:
+  runner:
+    name: Select execution environment
+    uses: ./.github/workflows/runner-routing.yml
+    with:
+      force_cloud: ${{ inputs.force_cloud || false }}
+
   build:
     name: Build and push image
     if: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.') }}
-    runs-on: ubuntu-24.04
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.runner }}
     permissions:
       contents: read
       packages: write

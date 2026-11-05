@@ -10,6 +10,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      force_cloud:
+        description: Use GitHub-hosted Ubuntu instead of a local VM
+        type: boolean
+        default: false
       full:
         description: "Run every check, whatever changed since the last release"
         type: boolean
@@ -29,6 +33,12 @@ env:
   OPENAPI_OUTPUT: tests/Jellyfin.Server.Integration.Tests/bin/Release/net9.0/openapi.json
 
 jobs:
+  runner:
+    name: Select execution environment
+    uses: ./.github/workflows/runner-routing.yml
+    with:
+      force_cloud: ${{ inputs.force_cloud || false }}
+
   # A release only runs what its changes need, compared with the previous release tag:
   #   upstream code changed        -> every test, both compatibility checks, full e2e
   #   only Jellyboost projects     -> Jellyboost tests, full e2e (our code cannot change upstream's API or plugin ABI)
@@ -75,9 +85,9 @@ jobs:
 
   test:
     name: Build and test
-    needs: changes
+    needs: [runner, changes]
     if: ${{ needs.changes.outputs.tests != 'none' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.runner.outputs.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,9 +123,9 @@ jobs:
 
   api-compat:
     name: API compatibility with upstream
-    needs: changes
+    needs: [runner, changes]
     if: ${{ needs.changes.outputs.compat == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.runner.outputs.runner }}
     steps:
       - name: Checkout HEAD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,9 +181,9 @@ jobs:
 
   abi-compat:
     name: Plugin ABI compatibility with upstream
-    needs: changes
+    needs: [runner, changes]
     if: ${{ needs.changes.outputs.compat == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'sync/')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.runner.outputs.runner }}
     steps:
       - name: Checkout HEAD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,10 +227,10 @@ jobs:
 
   image:
     name: Container image
-    needs: changes
+    needs: [runner, changes]
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.')) }}
     # builds and runs e2e alongside the test jobs; the publish job pushes only once all of them passed
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.runner.outputs.runner }}
     permissions:
       contents: read
     steps:
@@ -311,11 +321,12 @@ jobs:
     # skipped checks (nothing they cover changed) do not block it; a failed or cancelled one does
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.image.result == 'success' && github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-jb.'))) }}
     needs:
+      - runner
       - test
       - api-compat
       - abi-compat
       - image
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.runner.outputs.runner }}
     permissions:
       contents: read
       packages: write
