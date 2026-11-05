@@ -46,23 +46,12 @@ jobs:
           path: web
           persist-credentials: false
 
-      # The contract with jellyboost-grab: its examples (contract/*.json at the pinned commit) must read into the models of
-      # GrabClient. Skipped while grab.ref says commit=unset.
-      - name: Checkout jellyboost-grab (contract examples)
-        if: ${{ steps.refs.outputs.grab_commit != 'unset' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: landai-n/jellyboost-grab
-          ref: ${{ steps.refs.outputs.grab_commit }}
-          token: ${{ secrets.JB_WEB_REPO_TOKEN }}
-          path: grab
-          persist-credentials: false
-          sparse-checkout: contract
-
+      # The contract with jellyboost-grab: its examples, copied at the pinned commit into jellyboost/grab-contract by
+      # jellyboost/pin-grab.sh, must read into the models of GrabClient. No access to the grab repository is needed.
       - name: Contract tests (jellyboost-grab)
         if: ${{ steps.refs.outputs.grab_commit != 'unset' }}
         run: |
-          docker run --rm -v "$PWD":/src -v "$PWD/grab/contract":/contract:ro -e JELLYBOOST_GRAB_CONTRACT_DIR=/contract \
+          docker run --rm -v "$PWD":/src -v "$PWD/jellyboost/grab-contract":/contract:ro -e JELLYBOOST_GRAB_CONTRACT_DIR=/contract \
             -w /src mcr.microsoft.com/dotnet/sdk:9.0 dotnet test tests/Jellyboost.Services.Tests -c Release --filter "FullyQualifiedName~ContractTests"
 
       - name: Prepare web build context
