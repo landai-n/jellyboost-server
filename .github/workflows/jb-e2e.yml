@@ -3,6 +3,10 @@ name: Jellyboost E2E
 on:
   workflow_call:
     inputs:
+      force_cloud:
+        description: Use GitHub-hosted Ubuntu instead of a local VM
+        type: boolean
+        default: false
       image:
         description: Server image to test (e.g. ghcr.io/landai-n/jellyboost-server:tag)
         type: string
@@ -10,6 +14,10 @@ on:
         default: jellyfin/jellyfin:10.11.11
   workflow_dispatch:
     inputs:
+      force_cloud:
+        description: Use GitHub-hosted Ubuntu instead of a local VM
+        type: boolean
+        default: false
       image:
         description: Server image to test
         type: string
@@ -21,8 +29,15 @@ permissions:
   packages: read
 
 jobs:
+  runner:
+    name: Select execution environment
+    uses: ./.github/workflows/runner-routing.yml
+    with:
+      force_cloud: ${{ inputs.force_cloud || false }}
+
   e2e:
-    runs-on: ubuntu-24.04
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.runner }}
     timeout-minutes: 30
     steps:
       - name: Checkout
