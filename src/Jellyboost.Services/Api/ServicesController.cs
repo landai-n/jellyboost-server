@@ -210,9 +210,6 @@ public class ServicesController : ControllerBase
             IncludeItemTypes = [type.Value],
             Recursive = true,
             IsVirtualItem = false,
-            StartIndex = startIndex,
-            Limit = limit,
-            OrderBy = [(ItemSortBy.SortName, SortOrder.Ascending)],
         };
         if (seriesId is not null)
         {
@@ -224,8 +221,12 @@ public class ServicesController : ControllerBase
             query.AncestorIds = [series];
         }
 
-        var result = _library.GetItemsResult(query);
-        return new JellyboostLibraryPage { Items = result.Items.Select(Map).ToList(), Total = result.TotalRecordCount };
+        // ordered by name, then id, so pages are stable even when names repeat (a few thousand items: sorted in memory)
+        var all = _library.GetItemList(query)
+            .OrderBy(i => i.Name ?? string.Empty, StringComparer.Ordinal)
+            .ThenBy(i => i.Id)
+            .ToList();
+        return new JellyboostLibraryPage { Items = all.Skip(startIndex).Take(limit).Select(Map).ToList(), Total = all.Count };
     }
 
     /// <summary>

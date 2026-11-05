@@ -123,7 +123,7 @@ public sealed class ServicesControllerTests : IDisposable
     }
 
     private void Items(params BaseItem[] items)
-        => _library.Setup(l => l.GetItemsResult(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => new QueryResult<BaseItem>(q.StartIndex ?? 0, items.Length, items.Skip(q.StartIndex ?? 0).Take(q.Limit ?? 1000).ToList()));
+        => _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(items.ToList());
 
     [Fact]
     public void Library_ShapesAMovieASeriesAndAnEpisode_AndPages()
@@ -140,15 +140,17 @@ public sealed class ServicesControllerTests : IDisposable
         var all = Controller().Library("movie", null).Value!;
         var page = Controller().Library("movie", null, startIndex: 1, limit: 1).Value!;
 
+        // ordered by name: Bare, Heat, Pilot
         Assert.Equal(3, all.Total);
-        var m = all.Items[0];
+        Assert.Equal(["Bare", "Heat", "Pilot"], all.Items.Select(i => i.Name));
+        var m = all.Items[1];
         Assert.Equal((movie.Id.ToString("N"), "movie", "Heat", 1995, 949, "tt0113277", null), (m.Id, m.Kind, m.Name, m.Year, m.TmdbId, m.ImdbId, m.SeriesId));
         Assert.Equal("/media/movies/Heat (1995)/Heat.mkv", m.Path);
-        var e = all.Items[1];
+        var e = all.Items[2];
         Assert.Equal(("episode", seriesId.ToString("N"), 1, 2, 77, null), (e.Kind, e.SeriesId, e.Season, e.Episode, e.TvdbId, e.TmdbId));
-        Assert.Equal(("movie", null, null, null), (all.Items[2].Kind, all.Items[2].Path, all.Items[2].TmdbId, all.Items[2].Year));
+        Assert.Equal(("movie", null, null, null), (all.Items[0].Kind, all.Items[0].Path, all.Items[0].TmdbId, all.Items[0].Year));
         Assert.Equal(3, page.Total);
-        Assert.Equal("episode", Assert.Single(page.Items).Kind);
+        Assert.Equal("Heat", Assert.Single(page.Items).Name);
     }
 
     [Theory]
@@ -165,7 +167,7 @@ public sealed class ServicesControllerTests : IDisposable
     {
         Items();
         InternalItemsQuery? asked = null;
-        _library.Setup(l => l.GetItemsResult(It.IsAny<InternalItemsQuery>())).Callback((InternalItemsQuery q) => asked = q).Returns(new QueryResult<BaseItem>());
+        _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Callback((InternalItemsQuery q) => asked = q).Returns([]);
         var id = Guid.NewGuid();
 
         Controller().Library("episode", id.ToString("N"));
