@@ -20,7 +20,7 @@ namespace Jellyboost.Archive;
 public sealed record ArchiveWarning(string Kind, Guid FileId, string Path, string Message, DateTime At);
 
 /// <summary>
-/// Keeps the inventory in step with an arr that upgrades files: the new file has a new name, so Jellyfin sees a new item and
+/// Keeps the inventory in step with jellyboost-grab, which upgrades files: the new file has a new name, so Jellyfin sees a new item and
 /// drops the old one, and the row of the old file would stay behind. Rows are only judged when they are in tier STS (the file
 /// is supposed to be on the library disk) and only by looking at STS, memory and the database: the archive disk is never
 /// touched. Nothing is removed while the STS library root is missing or empty (an unmounted disk), while the mover works on
@@ -284,7 +284,7 @@ public sealed class ArchiveReconciler : IHostedService
             return null;
         }
 
-        _logger.LogInformation("{Path} is gone from STS and its item with it (an upgrade by the arr?); the stale inventory row {File} was removed", removed.StsPath, removed.FileId);
+        _logger.LogInformation("{Path} is gone from STS and its item with it (an upgrade by jellyboost-grab?); the stale inventory row {File} was removed", removed.StsPath, removed.FileId);
 
         // a queued archive of the dead file would only fail
         var ids = JsonItemIds(removed).ToHashSet();
@@ -332,7 +332,7 @@ public sealed class ArchiveReconciler : IHostedService
 
     // What an upgrade loses is the policy's hysteresis after a restore (restored or read recently = not a candidate): the policy
     // keeps it in the row, the new file has none. Everything else (played state, favorites) Jellyfin keeps by provider id and
-    // series/episode index, and the arr snapshot of the old file is deliberately not carried over.
+    // series/episode index, and the jellyboost-grab snapshot of the old file is deliberately not carried over.
     private async Task ApplyCarryAsync(Guid itemId, DateTime access)
     {
         if (_libraryManager.GetItemById(itemId) is not Video item || _inventory.GetByItem(itemId) is not null || string.IsNullOrEmpty(item.Path) || _inventory.IsArchivedPath(item.Path))
@@ -391,7 +391,7 @@ public sealed class ArchiveReconciler : IHostedService
 
     private void Warn(StorageTier row, string newPath)
     {
-        var message = $"{Path.GetFileName(newPath)} appeared next to the archived {Path.GetFileName(row.StsPath)} for the same title (an arr upgrade while archived?). Nothing was deleted: restore the title to choose which file to keep.";
+        var message = $"{Path.GetFileName(newPath)} appeared next to the archived {Path.GetFileName(row.StsPath)} for the same title (a jellyboost-grab upgrade while archived?). Nothing was deleted: restore the title to choose which file to keep.";
         lock (_warningsGate)
         {
             if (_warnings.Any(w => w.Path == newPath && w.FileId == row.FileId))

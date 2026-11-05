@@ -1,7 +1,9 @@
 using System.Net;
 using Jellyboost.Data;
-using Jellyboost.Discover.Arr;
+using Jellyboost.Archive.Grab;
 using Jellyboost.Discover.Configuration;
+using Jellyboost.Discover.Grab;
+using Jellyboost.Grab;
 using Jellyboost.Discover.Feeds;
 using Jellyboost.Discover.Live;
 using Jellyboost.Discover.Storage;
@@ -18,23 +20,6 @@ namespace Jellyboost.Discover;
 /// <summary>Registration of Jellyboost Discover.</summary>
 public static class DiscoverServiceCollectionExtensions
 {
-    public static ArrInstanceOptions RadarrOptions(JellyboostDiscoverConfiguration c) => new()
-    {
-        Url = c.RadarrUrl,
-        ApiKey = c.RadarrApiKey,
-        QualityProfileId = c.RadarrQualityProfileId,
-        RootFolder = c.RadarrRootFolder,
-        MinimumAvailability = c.RadarrMinimumAvailability,
-    };
-
-    public static ArrInstanceOptions SonarrOptions(JellyboostDiscoverConfiguration c) => new()
-    {
-        Url = c.SonarrUrl,
-        ApiKey = c.SonarrApiKey,
-        QualityProfileId = c.SonarrQualityProfileId,
-        RootFolder = c.SonarrRootFolder,
-    };
-
     public static TmdbOptions TmdbOptionsOf(JellyboostDiscoverConfiguration c) => new()
     {
         Url = string.IsNullOrWhiteSpace(c.TmdbBaseUrl) ? JellyboostDiscoverConfiguration.DefaultTmdbBaseUrl : c.TmdbBaseUrl,
@@ -42,7 +27,7 @@ public static class DiscoverServiceCollectionExtensions
     };
 
     /// <summary>
-    /// Registers the services of Jellyboost Discover (feeds, TMDB/Radarr/Sonarr clients, state store, live WebSocket
+    /// Registers the services of Jellyboost Discover (feeds, TMDB client, jellyboost-grab library, state store, live WebSocket
     /// listener, settings). The controller, scheduled tasks and the <c>jellyboost-discover</c> settings are found by the
     /// server in this assembly, which must be one of the assemblies with parts.
     /// </summary>
@@ -52,14 +37,11 @@ public static class DiscoverServiceCollectionExtensions
 
         var version = typeof(DiscoverServiceCollectionExtensions).Assembly.GetName().Version?.ToString() ?? "1";
 
-        foreach (var name in new[] { TmdbClient.HttpClientName, ArrClient.HttpClientName })
+        services.AddHttpClient(TmdbClient.HttpClientName, c =>
         {
-            services.AddHttpClient(name, c =>
-            {
-                c.Timeout = TimeSpan.FromSeconds(20);
-                c.DefaultRequestHeaders.UserAgent.ParseAdd("Jellyboost-Discover/" + version);
-            });
-        }
+            c.Timeout = TimeSpan.FromSeconds(20);
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("Jellyboost-Discover/" + version);
+        });
 
         services.AddHttpClient(NetflixTop10Service.HttpClientName, c =>
         {
@@ -81,14 +63,8 @@ public static class DiscoverServiceCollectionExtensions
                 () => TmdbOptionsOf(config()),
                 sp.GetRequiredService<ILogger<TmdbClient>>());
         });
-        services.AddSingleton(sp =>
-        {
-            var config = sp.GetRequiredService<Func<JellyboostDiscoverConfiguration>>();
-            return new ArrLibrary(
-                new ArrClient(ArrKind.Radarr, sp.GetRequiredService<IHttpClientFactory>(), () => RadarrOptions(config()), sp.GetRequiredService<ILogger<ArrClient>>()),
-                new ArrClient(ArrKind.Sonarr, sp.GetRequiredService<IHttpClientFactory>(), () => SonarrOptions(config()), sp.GetRequiredService<ILogger<ArrClient>>()),
-                sp.GetRequiredService<ILogger<ArrLibrary>>());
-        });
+        services.AddJellyboostGrabArchive(); // the one jellyboost-grab client, shared with the archive and the "better version" feature
+        services.AddSingleton<GrabLibrary>();
         services.AddSingleton<StateStore>();
         services.AddSingleton<LibraryIndex>();
         services.AddSingleton<WatchHistory>();
@@ -106,7 +82,6 @@ public static class DiscoverServiceCollectionExtensions
         // the import goes first: it saves the settings, which must not wipe the imported lists through the watcher
         services.AddHostedService<DiscoverImportService>();
         services.AddHostedService<DiscoverConfigWatcher>();
-        services.AddJellyboostArchiveArrFromDiscover(); // the archive talks to Radarr/Sonarr with these settings
         return services;
     }
 }

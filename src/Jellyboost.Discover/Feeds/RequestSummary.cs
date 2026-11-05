@@ -1,13 +1,13 @@
-using Jellyboost.Discover.Arr;
+using Jellyboost.Discover.Grab;
 using Jellyboost.Discover.Storage;
 
 namespace Jellyboost.Discover.Feeds;
 
 /// <summary>
 /// Where a wanted title stands when nothing is downloading: not out yet, being searched, or not
-/// found. Searching means Radarr/Sonarr run a search for it right now, or one was asked for moments
-/// ago (the command may not be queued yet, and a grab takes a moment to reach the queue). Otherwise
-/// nothing in the queue means no release matched (they keep watching their indexers for new ones).
+/// found. Searching means jellyboost-grab is searching for it or has a search due, or one was asked for moments
+/// ago (a grab takes a moment to reach the queue). Otherwise nothing downloading means no release matched yet
+/// (it searches again on its own schedule).
 /// </summary>
 public static class RequestSummary
 {
@@ -16,9 +16,9 @@ public static class RequestSummary
 
     /// <summary>
     /// null when there is nothing to show: not wanted, already there, or downloading.
-    /// `request` is Discover's record of who asked, when (null for titles added in Radarr/Sonarr directly).
+    /// `request` is Discover's record of who asked, when (null for titles jellyboost-grab took from the library or was asked for elsewhere).
     /// </summary>
-    public static JellyboostDiscoverRequestInfo? From(ArrMedia media, RequestRecord? request, DateTime now)
+    public static JellyboostDiscoverRequestInfo? From(GrabMedia media, RequestRecord? request, DateTime now)
     {
         if (media.Queue.Count > 0)
         {
@@ -29,7 +29,7 @@ public static class RequestSummary
         bool unreleased;
         if (media.MediaType == "movie")
         {
-            if (!media.Monitored || media.HasFile)
+            if (!media.Wanted || media.HasFile)
             {
                 return null;
             }
@@ -39,14 +39,14 @@ public static class RequestSummary
         }
         else
         {
-            var wanted = media.Wanted;
+            var wanted = media.WantedSeasons;
             if (wanted.Count == 0)
             {
                 return null;
             }
 
-            seasons = wanted.Select(s => s.SeasonNumber).ToList();
-            // no monitored episode has aired yet
+            seasons = wanted.Select(s => s.Season).ToList();
+            // no wanted episode has aired yet
             unreleased = wanted.All(s => s.Aired == 0);
         }
 

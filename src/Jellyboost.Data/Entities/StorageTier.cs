@@ -68,7 +68,7 @@ public class StorageTier
     /// <summary>Gets or sets when the file was last read (UTC).</summary>
     public DateTime? LastAccess { get; set; }
 
-    /// <summary>Gets or sets the arr (Sonarr/Radarr) record taken before the archive, as JSON; owned by the arr integration.</summary>
+    /// <summary>Gets or sets the jellyboost-grab record (title, wanted episodes, files) taken before the archive, as JSON; owned by the jellyboost-grab integration. The column keeps the name it had when Sonarr and Radarr were used.</summary>
     public string? ArrSnapshot { get; set; }
 
     /// <summary>Gets a value indicating whether the file is currently served from LTS.</summary>

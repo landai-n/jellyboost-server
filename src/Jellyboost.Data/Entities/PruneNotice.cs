@@ -62,7 +62,7 @@ public class PruneNotice
     /// <summary>Gets or sets the kept notice this one replaces.</summary>
     public Guid? ReplacesNoticeId { get; set; }
 
-    /// <summary>Gets or sets what the last attempt to prune it ran into (the arr was down...), shown to administrators.</summary>
+    /// <summary>Gets or sets what the last attempt to prune it ran into (jellyboost-grab was down...), shown to administrators.</summary>
     public string? Note { get; set; }
 
     /// <summary>Gets or sets how many bytes pruning freed.</summary>

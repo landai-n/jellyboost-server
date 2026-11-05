@@ -1,214 +1,214 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
+using System.Globalization;
+using Jellyboost.Grab;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyboost.Releases;
 
-/// <summary>The arr-releases HTTP API (<c>service/arr_releases/api.py</c>), as far as Jellyboost uses it.</summary>
+/// <summary>
+/// What the "better version" feature asks of jellyboost-grab, in its own terms: files with their tier and any upgrade running,
+/// searches for a better version, cancelling one, and putting back what a merge added. <see cref="GrabReleasesClient"/> maps them
+/// onto the API of jellyboost-grab.
+/// </summary>
 public interface IReleasesClient
 {
-    /// <summary>Looks up the files at Jellyfin paths (POST /lookup).</summary>
+    /// <summary>Looks up the files at Jellyfin paths (<c>POST /lookup</c>), with their titles and the upgrades running for them.</summary>
     /// <param name="paths">Library (STS) paths; never an archive path.</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>The items arr-releases knows at these paths.</returns>
+    /// <returns>The files jellyboost-grab knows at these paths.</returns>
     Task<IReadOnlyList<ReleasesItem>> LookupAsync(IReadOnlyList<string> paths, CancellationToken ct);
 
-    /// <summary>Starts a walk for the files at Jellyfin paths (POST /walks). One path always walks, several walk those not at the best tier.</summary>
+    /// <summary>
+    /// Searches for a better version of the files at Jellyfin paths and starts the download of the pick (<c>POST /titles/{id}/search</c>
+    /// with <c>download</c>). One path always searches; several search those not at the best tier. A single episode is searched alone,
+    /// several episodes of a season as a season.
+    /// </summary>
     /// <param name="paths">Library (STS) paths; never an archive path.</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>The walks, new or already running.</returns>
-    Task<IReadOnlyList<ReleasesWalkTicket>> StartWalksAsync(IReadOnlyList<string> paths, CancellationToken ct);
+    /// <returns>What the searches did.</returns>
+    Task<ReleasesSearchSummary> StartSearchesAsync(IReadOnlyList<string> paths, CancellationToken ct);
 
-    /// <summary>Cancels a walk (DELETE /walks/{id}); the current file is kept.</summary>
-    /// <param name="walkId">The walk id.</param>
+    /// <summary>Cancels a search that is downloading (<c>DELETE /downloads/{id}</c>); the current file is kept.</summary>
+    /// <param name="walkId">The walk id, which is the download id.</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>False when no active walk has this id.</returns>
+    /// <returns>False when no such download is running.</returns>
     Task<bool> CancelWalkAsync(int walkId, CancellationToken ct);
 
     /// <summary>
-    /// "Out of sync": puts back what the subtitle / dub steps added to the files at Jellyfin paths (POST /revert): deletes the added
-    /// subtitle file, or puts the file from before the merge back. arr-releases also blocks that subtitle or release for the title.
+    /// "Out of sync": puts the file from before the last replacement back (<c>POST /files/{id}/restore</c>) for each file at the
+    /// Jellyfin paths that was replaced. This is coarser than what it replaces: it cannot undo just the subtitles or just the dub
+    /// (it puts back the whole previous file, so <paramref name="kind"/> only labels the answer), the reporter is not recorded, and
+    /// the donor release is not blocklisted, so the next merge may pick it again.
     /// </summary>
     /// <param name="paths">Library (STS) paths.</param>
-    /// <param name="kind">subs or dub; null for both.</param>
-    /// <param name="user">Who reported it (kept with the case, to tune the checks).</param>
+    /// <param name="kind">subs or dub as reported by the player; null for both.</param>
+    /// <param name="user">Who reported it (not recorded).</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>What was put back; empty when nothing was added to these files.</returns>
+    /// <returns>What was put back; empty when nothing was replaced at these files.</returns>
     Task<IReadOnlyList<ReleasesRevert>> RevertAsync(IReadOnlyList<string> paths, string? kind, string? user, CancellationToken ct);
-
-    /// <summary>Asks arr-releases to read Radarr and Sonarr again (POST /rescan), so it learns files the arrs imported since. Best effort: failures are ignored.</summary>
-    /// <param name="ct">The cancellation token.</param>
-    /// <returns>True when arr-releases queued the rescan.</returns>
-    Task<bool> RescanAsync(CancellationToken ct);
 }
 
-/// <summary>Typed client of arr-releases: bearer token from <see cref="IReleasesConnectionProvider"/>, errors mapped to <see cref="ReleasesException"/>.</summary>
-public sealed class ReleasesClient : IReleasesClient
+/// <summary><see cref="IReleasesClient"/> over the shared <see cref="IGrabClient"/>.</summary>
+public sealed class GrabReleasesClient : IReleasesClient
 {
-    /// <summary>The name of the <see cref="HttpClient"/>.</summary>
-    public const string HttpClientName = "jellyboost-releases";
+    /// <summary>The most searches one request starts.</summary>
+    public const int MaxSearches = 20;
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly IGrabClient _grab;
+    private readonly ILogger<GrabReleasesClient> _logger;
 
-    private readonly IHttpClientFactory _http;
-    private readonly IReleasesConnectionProvider _connection;
-    private readonly ILogger<ReleasesClient> _logger;
-
-    /// <summary>Initializes a new instance of the <see cref="ReleasesClient"/> class.</summary>
-    /// <param name="http">The HTTP client factory.</param>
-    /// <param name="connection">The connection provider.</param>
+    /// <summary>Initializes a new instance of the <see cref="GrabReleasesClient"/> class.</summary>
+    /// <param name="grab">The jellyboost-grab client.</param>
     /// <param name="logger">The logger.</param>
-    public ReleasesClient(IHttpClientFactory http, IReleasesConnectionProvider connection, ILogger<ReleasesClient> logger)
+    public GrabReleasesClient(IGrabClient grab, ILogger<GrabReleasesClient> logger)
     {
-        _http = http;
-        _connection = connection;
+        _grab = grab;
         _logger = logger;
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ReleasesItem>> LookupAsync(IReadOnlyList<string> paths, CancellationToken ct)
     {
-        var body = await SendAsync(HttpMethod.Post, "lookup", PathsBody(paths), ct).ConfigureAwait(false);
-        return Read<ReleasesItem>(body, "items");
+        var known = (await _grab.LookupAsync(paths, ct).ConfigureAwait(false)).Where(i => i.Known).ToList();
+        if (known.Count == 0)
+        {
+            return [];
+        }
+
+        var titles = new Dictionary<int, GrabTitle?>();
+        foreach (var id in known.Select(i => i.TitleId!.Value).Distinct())
+        {
+            titles[id] = await _grab.GetTitleAsync(id, ct).ConfigureAwait(false);
+        }
+
+        var downloads = (await _grab.GetDownloadsAsync(true, null, ct).ConfigureAwait(false)).Where(d => d.Purpose == "upgrade" && d.IsActive).ToList();
+        return known.Select(i => ItemOf(i, titles[i.TitleId!.Value], downloads)).ToList();
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ReleasesWalkTicket>> StartWalksAsync(IReadOnlyList<string> paths, CancellationToken ct)
+    public async Task<ReleasesSearchSummary> StartSearchesAsync(IReadOnlyList<string> paths, CancellationToken ct)
     {
-        var body = await SendAsync(HttpMethod.Post, "walks", PathsBody(paths), ct).ConfigureAwait(false);
-        return Read<ReleasesWalkTicket>(body, "walks");
+        var known = (await _grab.LookupAsync(paths, ct).ConfigureAwait(false)).Where(i => i.Known).ToList();
+        if (known.Count == 0)
+        {
+            throw new GrabException(GrabFailure.NotFound, "jellyboost-grab does not know this file.");
+        }
+
+        // one path always searches; several only those that can be improved
+        var wanted = known.Count == 1 ? known : known.Where(i => i.Tier is null or > 1).ToList();
+        var downloads = (await _grab.GetDownloadsAsync(true, null, ct).ConfigureAwait(false)).Where(d => d.Purpose == "upgrade" && d.IsActive).ToList();
+        var already = wanted.Where(i => Running(downloads, i) is not null).ToList();
+        var todo = wanted.Except(already).ToList();
+
+        var started = 0;
+        var nothing = 0;
+        var searches = 0;
+        foreach (var byTitle in todo.GroupBy(i => i.TitleId!.Value))
+        {
+            var title = await _grab.GetTitleAsync(byTitle.Key, ct).ConfigureAwait(false);
+            var numbers = (title?.Episodes.Items ?? []).ToDictionary(e => e.Id);
+            if (title is not { IsSeries: true })
+            {
+                searches++;
+                (started, nothing) = Count(await _grab.SearchAsync(byTitle.Key, null, null, true, ct).ConfigureAwait(false), started, nothing);
+                continue;
+            }
+
+            foreach (var season in byTitle.GroupBy(i => i.EpisodeId is { } e && numbers.TryGetValue(e, out var ep) ? ep.Season : (int?)null))
+            {
+                if (++searches > MaxSearches)
+                {
+                    _logger.LogInformation("Searching for a better version stops after {Max} searches", MaxSearches);
+                    return new ReleasesSearchSummary(started, already.Count, nothing);
+                }
+
+                var episode = season.Count() == 1 && season.First().EpisodeId is { } id && numbers.TryGetValue(id, out var only) ? only.Episode : (int?)null;
+                (started, nothing) = Count(await _grab.SearchAsync(byTitle.Key, season.Key, episode, true, ct).ConfigureAwait(false), started, nothing);
+            }
+        }
+
+        return new ReleasesSearchSummary(started, already.Count, nothing);
     }
 
     /// <inheritdoc />
-    public async Task<bool> CancelWalkAsync(int walkId, CancellationToken ct)
-    {
-        try
-        {
-            await SendAsync(HttpMethod.Delete, "walks/" + walkId.ToString(System.Globalization.CultureInfo.InvariantCulture), null, ct).ConfigureAwait(false);
-            return true;
-        }
-        catch (ReleasesException e) when (e.Failure == ReleasesFailure.NotFound)
-        {
-            return false;
-        }
-    }
+    public Task<bool> CancelWalkAsync(int walkId, CancellationToken ct) => _grab.CancelDownloadAsync(walkId, false, ct);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ReleasesRevert>> RevertAsync(IReadOnlyList<string> paths, string? kind, string? user, CancellationToken ct)
     {
-        var body = PathsBody(paths);
-        body["reason"] = "out of sync";
-        if (kind is not null)
+        var known = (await _grab.LookupAsync(paths, ct).ConfigureAwait(false)).Where(i => i.Known).ToList();
+        var done = new List<ReleasesRevert>();
+        foreach (var byTitle in known.GroupBy(i => i.TitleId!.Value))
         {
-            body["kind"] = kind;
-        }
-
-        if (user is not null)
-        {
-            body["user"] = user;
-        }
-
-        try
-        {
-            return Read<ReleasesRevert>(await SendAsync(HttpMethod.Post, "revert", body, ct).ConfigureAwait(false), "reverted");
-        }
-        catch (ReleasesException e) when (e.Failure == ReleasesFailure.NotFound)
-        {
-            return [];
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task<bool> RescanAsync(CancellationToken ct)
-    {
-        try
-        {
-            await SendAsync(HttpMethod.Post, "rescan", new JsonObject(), ct).ConfigureAwait(false);
-            return true;
-        }
-        catch (ReleasesException)
-        {
-            return false;
-        }
-    }
-
-    private static JsonObject PathsBody(IReadOnlyList<string> paths)
-        => new() { ["paths"] = new JsonArray(paths.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray()) };
-
-    private static IReadOnlyList<T> Read<T>(JsonNode? body, string property)
-        => body?[property] is JsonArray array ? array.Select(n => n.Deserialize<T>(Json)).OfType<T>().ToArray() : [];
-
-    private async Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, CancellationToken ct)
-    {
-        var connection = _connection.Get() ?? throw new ReleasesException(ReleasesFailure.NotConfigured, "arr-releases is not configured.");
-        using var request = new HttpRequestMessage(method, new Uri(connection.BaseUrl, path));
-        if (connection.Token is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.Token);
-        }
-
-        request.Headers.Accept.ParseAdd("application/json");
-        if (body is not null)
-        {
-            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-        }
-
-        try
-        {
-            using var http = _http.CreateClient(HttpClientName);
-            using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
+            var files = await _grab.GetFilesAsync(byTitle.Key, ct).ConfigureAwait(false);
+            foreach (var item in byTitle)
             {
-                return ParseBody(text);
+                if (ReplacedBy(files, item) is { } replaced && await _grab.RestoreFileAsync(replaced.Id, ct).ConfigureAwait(false))
+                {
+                    done.Add(new ReleasesRevert { Id = replaced.Id, Kind = kind ?? "file", Lang = null, Status = "reverted" });
+                }
             }
+        }
 
-            var detail = ErrorOf(text);
-            _logger.LogInformation("arr-releases {Method} {Path} answered {Status}: {Detail}", method, path, (int)response.StatusCode, detail);
-            throw response.StatusCode switch
-            {
-                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new ReleasesException(ReleasesFailure.Unauthorized, "arr-releases rejected the access token."),
-                HttpStatusCode.NotFound => new ReleasesException(ReleasesFailure.NotFound, detail ?? "arr-releases does not know this item."),
-                HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => new ReleasesException(ReleasesFailure.BadRequest, detail ?? "arr-releases refused the request."),
-                _ => new ReleasesException(ReleasesFailure.Unreachable, "arr-releases failed" + (detail is null ? "." : ": " + detail)),
-            };
-        }
-        catch (HttpRequestException e)
-        {
-            _logger.LogInformation("arr-releases {Method} {Path} failed: {Reason}", method, path, e.HttpRequestError);
-            throw new ReleasesException(ReleasesFailure.Unreachable, "arr-releases cannot be reached.");
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new ReleasesException(ReleasesFailure.Unreachable, "arr-releases did not answer in time.");
-        }
+        return done;
     }
 
-    private static JsonNode? ParseBody(string text)
+    /// <summary>
+    /// The file that <paramref name="item"/> replaced: the latest replaced file of the same episode (a movie: of the title).
+    /// Replacements form a chain, so the replaced file created last was the last one replaced. Without the episode of each file
+    /// (an optional field) a series cannot be paired, and nothing is put back rather than the wrong episode.
+    /// </summary>
+    internal static GrabFileSummary? ReplacedBy(IReadOnlyList<GrabFileSummary> files, GrabLookupItem item)
     {
-        try
+        var replaced = files.Where(f => f.State == "replaced");
+        if (item.EpisodeId is { } episode)
         {
-            return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
+            replaced = replaced.Where(f => f.EpisodeId == episode);
         }
-        catch (JsonException)
-        {
-            throw new ReleasesException(ReleasesFailure.Unreachable, "arr-releases answered with something that is not JSON.");
-        }
+
+        return replaced.OrderByDescending(f => f.Id).FirstOrDefault();
     }
 
-    private static string? ErrorOf(string text)
+    private static (int Started, int Nothing) Count(GrabSearch search, int started, int nothing)
+        => search.Started ? (started + 1, nothing) : (started, nothing + 1);
+
+    private static GrabDownload? Running(IReadOnlyList<GrabDownload> downloads, GrabLookupItem item)
+        => downloads.FirstOrDefault(d => d.TitleId == item.TitleId && (d.EpisodeIds.Count == 0 || item.EpisodeId is null || d.EpisodeIds.Contains(item.EpisodeId.Value)));
+
+    private static ReleasesItem ItemOf(GrabLookupItem file, GrabTitle? title, IReadOnlyList<GrabDownload> downloads)
     {
-        try
+        var episode = file.EpisodeId is { } id ? title?.Episodes.Items.FirstOrDefault(e => e.Id == id) : null;
+        var running = Running(downloads, file);
+        return new ReleasesItem
         {
-            var error = (JsonNode.Parse(text) as JsonObject)?["error"]?.GetValue<string>();
-            return error is { Length: > 200 } ? error[..200] : error;
-        }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
-        {
-            return null;
-        }
+            Kind = title?.Kind ?? (episode is null ? "movie" : "series"),
+            Id = file.FileId!.Value,
+            TitleId = file.TitleId,
+            EpisodeId = file.EpisodeId,
+            Title = episode is null ? title?.Name : episode.Name,
+            SeriesTitle = episode is null ? null : title?.Name,
+            Season = episode?.Season,
+            Episode = episode?.Episode,
+            Path = file.Path,
+            OriginalLanguage = title?.OriginalLanguage,
+            Tier = file.Tier,
+            EffectiveTier = file.Tier,
+            Walk = running is null ? null : WalkOf(running, file.Tier),
+        };
     }
+
+    private static ReleasesWalk WalkOf(GrabDownload d, int? tier) => new()
+    {
+        Id = d.Id,
+        Status = d.State switch
+        {
+            "completed" => "verifying",
+            "importing" => "importing",
+            "downloading" => "downloading",
+            _ => "queued",
+        },
+        StartTier = tier,
+        CurrentTier = tier,
+        Progress = Math.Round(d.Fraction * 100, 1),
+        Message = d.ExpectedTierLabel is { Length: > 0 } label ? $"{d.Title} ({label})" : d.Title,
+    };
 }

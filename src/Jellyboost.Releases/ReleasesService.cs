@@ -1,4 +1,5 @@
-using Jellyboost.Archive.Arr;
+using Jellyboost.Archive.Grab;
+using Jellyboost.Grab;
 using Jellyboost.Releases.Api;
 
 namespace Jellyboost.Releases;
@@ -17,8 +18,8 @@ public enum ReleasesSearchOutcome
 }
 
 /// <summary>
-/// What arr-releases says about an item's quality tier, and the search for a better version. The item's files come from the
-/// library and the archive inventory; only their STS paths are sent to arr-releases, so the archive disk is never involved.
+/// What jellyboost-grab says about an item's quality tier, and the search for a better version. The item's files come from the
+/// library and the archive inventory; only their STS paths are sent to jellyboost-grab, so the archive disk is never involved.
 /// </summary>
 public sealed class ReleasesService
 {
@@ -30,39 +31,35 @@ public sealed class ReleasesService
 
     private readonly IReleasesClient _client;
     private readonly IReleasesFileSource _files;
-    private readonly IReleasesConnectionProvider _connection;
+    private readonly IGrabClient _grab;
     private readonly ILocalTierSource? _local;
     private readonly IReleasesPreparation? _preparation;
-    private readonly ArrPathMapper? _paths;
 
     /// <summary>Initializes a new instance of the <see cref="ReleasesService"/> class.</summary>
-    /// <param name="client">The arr-releases client.</param>
+    /// <param name="client">The jellyboost-grab client, in the terms of this feature.</param>
     /// <param name="files">The file source.</param>
-    /// <param name="connection">The connection provider (only asked whether arr-releases is configured).</param>
-    /// <param name="local">Works out the tier of a file arr-releases does not report; without it such a file has no tier.</param>
-    /// <param name="preparation">Restores the files of a title on the archive disk before its search starts; without it the search goes to arr-releases as it is.</param>
-    /// <param name="paths">Jellyfin to arr path translation, to tell which files arr-releases reports.</param>
+    /// <param name="grab">The jellyboost-grab client (only asked whether it is configured).</param>
+    /// <param name="local">Works out the tier of a file jellyboost-grab does not report; without it such a file has no tier.</param>
+    /// <param name="preparation">Restores the files of a title on the archive disk before its search starts; without it the search goes to jellyboost-grab as it is.</param>
     public ReleasesService(
         IReleasesClient client,
         IReleasesFileSource files,
-        IReleasesConnectionProvider connection,
+        IGrabClient grab,
         ILocalTierSource? local = null,
-        IReleasesPreparation? preparation = null,
-        ArrPathMapper? paths = null)
+        IReleasesPreparation? preparation = null)
     {
         _client = client;
         _files = files;
-        _connection = connection;
+        _grab = grab;
         _local = local;
         _preparation = preparation;
-        _paths = paths;
     }
 
     /// <summary>Gets the tiers of an item.</summary>
     /// <param name="itemId">The library item.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The tiers, or null when the item does not exist or has no files of its own.</returns>
-    /// <exception cref="ReleasesException">arr-releases is not configured or cannot be used.</exception>
+    /// <exception cref="GrabException">jellyboost-grab is not configured or cannot be used.</exception>
     public async Task<JellyboostReleasesItem?> GetAsync(Guid itemId, CancellationToken ct)
     {
         EnsureConfigured();
@@ -77,14 +74,14 @@ public sealed class ReleasesService
     }
 
     /// <summary>
-    /// Starts a walk for the files of an item. When some of them are on the archive disk they are brought back first and the walk
+    /// Starts a walk for the files of an item. When some of them are on the archive disk they are brought back first and the search
     /// starts by itself afterwards (see <see cref="IReleasesPreparation"/>); the caller sees the same answer either way.
     /// </summary>
     /// <param name="itemId">The library item.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <param name="userId">The user who asked.</param>
     /// <returns>The outcome and the item as it is now; null when the item does not exist.</returns>
-    /// <exception cref="ReleasesException">arr-releases is not configured, cannot be used or does not know the file.</exception>
+    /// <exception cref="GrabException">jellyboost-grab is not configured, cannot be used or does not know the file.</exception>
     public async Task<(ReleasesSearchOutcome Outcome, JellyboostReleasesSearchResult? Result)?> SearchAsync(Guid itemId, CancellationToken ct, Guid? userId = null)
     {
         EnsureConfigured();
@@ -125,14 +122,15 @@ public sealed class ReleasesService
                 });
         }
 
-        IReadOnlyList<ReleasesWalkTicket> tickets = await _client.StartWalksAsync(files.Select(f => f.StsPath).Take(MaxFiles).ToArray(), ct).ConfigureAwait(false);
+        var summary = await _client.StartSearchesAsync(files.Select(f => f.StsPath).Take(MaxFiles).ToArray(), ct).ConfigureAwait(false);
         var after = (await LookupAsync(files, ct).ConfigureAwait(false)).Items;
         return (
             ReleasesSearchOutcome.Started,
             new JellyboostReleasesSearchResult
             {
-                Started = tickets.Count(t => t.Created),
-                AlreadyRunning = tickets.Count(t => !t.Created),
+                Started = summary.Started,
+                AlreadyRunning = summary.AlreadyRunning,
+                NothingBetter = summary.NothingBetter,
                 Item = Build(itemId, files, after, null),
             });
     }
@@ -141,7 +139,7 @@ public sealed class ReleasesService
     /// <param name="itemId">The library item.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The number of walks cancelled; null when the item does not exist.</returns>
-    /// <exception cref="ReleasesException">arr-releases is not configured or cannot be used.</exception>
+    /// <exception cref="GrabException">jellyboost-grab is not configured or cannot be used.</exception>
     public async Task<int?> CancelAsync(Guid itemId, CancellationToken ct)
     {
         EnsureConfigured();
@@ -169,13 +167,13 @@ public sealed class ReleasesService
         return cancelled;
     }
 
-    /// <summary>"Out of sync": puts back what the subtitle / dub steps added to the files of an item (see <see cref="IReleasesClient.RevertAsync"/>).</summary>
+    /// <summary>"Out of sync": puts back the previous file where a merge replaced one (see <see cref="IReleasesClient.RevertAsync"/> for what that cannot do).</summary>
     /// <param name="itemId">The library item (a movie or an episode, as played).</param>
     /// <param name="kind">subs or dub; null for both.</param>
     /// <param name="user">Who reported it.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>What was put back (empty: nothing was added); null when the item does not exist.</returns>
-    /// <exception cref="ReleasesException">arr-releases is not configured or cannot be used.</exception>
+    /// <exception cref="GrabException">jellyboost-grab is not configured or cannot be used.</exception>
     public async Task<IReadOnlyList<ReleasesRevert>?> RevertAsync(Guid itemId, string? kind, string? user, CancellationToken ct)
     {
         EnsureConfigured();
@@ -192,14 +190,14 @@ public sealed class ReleasesService
 
     private void EnsureConfigured()
     {
-        if (_connection.Get() is null)
+        if (!_grab.IsConfigured)
         {
-            throw new ReleasesException(ReleasesFailure.NotConfigured, "arr-releases is not configured.");
+            throw new GrabException(GrabFailure.NotConfigured, "jellyboost-grab is not configured.");
         }
     }
 
     /// <summary>
-    /// The tier of each file: what arr-releases reports now (live); for a file it does not report, the snapshot taken when the
+    /// The tier of each file: what jellyboost-grab reports now (live); for a file it does not report, the snapshot taken when the
     /// file was archived, or else what Jellyboost works out from the tracks of the file in the library database (measured).
     /// </summary>
     private async Task<(List<TierEntry> Items, List<ReleasesItem> Live)> LookupAsync(IReadOnlyList<ReleasesFile> files, CancellationToken ct)
@@ -209,8 +207,8 @@ public sealed class ReleasesService
             : await _client.LookupAsync(files.Select(f => f.StsPath).Distinct(StringComparer.Ordinal).Take(MaxFiles).ToArray(), ct).ConfigureAwait(false);
 
         var entries = live.Select(i => new TierEntry(i, TierSource.Live, null)).ToList();
-        var known = live.Select(i => (i.App, i.Id)).ToHashSet();
-        var covered = ReleasesCoverage.Covered(files, live, _paths);
+        var known = live.Select(i => (i.Kind, i.Id)).ToHashSet();
+        var covered = ReleasesCoverage.Covered(files, live);
 
         for (var n = 0; n < files.Count && n < MaxFiles; n++)
         {
@@ -222,22 +220,22 @@ public sealed class ReleasesService
             var file = files[n];
             var added = false;
 
-            // an archived file may be gone from the arr (and so from arr-releases): its snapshot still says which tier it had
+            // an archived file may be unknown to jellyboost-grab (its path is on the archive disk): its snapshot still says which tier it had
             if (file.Archived && file.Snapshot is { Captured: true } snapshot)
             {
                 foreach (var tier in snapshot.Tiers.Where(t => string.Equals(t.Path, file.StsPath, StringComparison.Ordinal)))
                 {
-                    if (tier.App is null || tier.ItemId is not { } id || !known.Add((tier.App, id)))
+                    if (tier.FileId is not { } id || !known.Add((snapshot.Title?.Kind ?? string.Empty, id)))
                     {
                         continue;
                     }
 
-                    entries.Add(new TierEntry(FromSnapshot(tier), TierSource.Snapshot, snapshot.CreatedAt));
+                    entries.Add(new TierEntry(FromSnapshot(tier, snapshot.Title?.Kind ?? string.Empty), TierSource.Snapshot, snapshot.CreatedAt));
                     added = true;
                 }
             }
 
-            // otherwise the arr does not track the file (archived, or not imported): work the tier out from its tracks
+            // otherwise jellyboost-grab does not track the file (archived, or not measured yet): work the tier out from its tracks
             if (!added && _local is not null && await _local.MeasureAsync(file, ct).ConfigureAwait(false) is { } measured)
             {
                 entries.Add(new TierEntry(measured, TierSource.Measured, null));
@@ -247,25 +245,16 @@ public sealed class ReleasesService
         return (entries, live.ToList());
     }
 
-    private static ReleasesItem FromSnapshot(ArrTier tier)
+    private static ReleasesItem FromSnapshot(GrabTier tier, string kind) => new()
     {
-        var raw = tier.Raw;
-        string? Text(string name) => raw is { ValueKind: System.Text.Json.JsonValueKind.Object } r && r.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
-        int? Number(string name) => raw is { ValueKind: System.Text.Json.JsonValueKind.Object } r && r.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
-
-        return new ReleasesItem
-        {
-            App = tier.App ?? string.Empty,
-            Id = tier.ItemId ?? 0,
-            Title = Text("title"),
-            SeriesTitle = Text("seriesTitle"),
-            Season = Number("season"),
-            Episode = Number("episode"),
-            OriginalLanguage = Text("originalLanguage"),
-            Tier = int.TryParse(tier.Tier, out var t) ? t : null,
-            EffectiveTier = int.TryParse(tier.EffectiveTier, out var e) ? e : (int.TryParse(tier.Tier, out var t2) ? t2 : null),
-        };
-    }
+        Kind = kind,
+        Id = tier.FileId ?? 0,
+        TitleId = tier.TitleId,
+        EpisodeId = tier.EpisodeId,
+        Path = tier.Path,
+        Tier = tier.Tier,
+        EffectiveTier = tier.Tier,
+    };
 
     private static JellyboostReleasesItem Build(Guid itemId, IReadOnlyList<ReleasesFile> files, List<TierEntry> entries, PreparationState? preparing)
     {
@@ -292,7 +281,7 @@ public sealed class ReleasesService
             },
             Items = entries.Take(MaxItems).Select(e => new JellyboostReleasesTier
             {
-                App = e.Item.App,
+                Kind = e.Item.Kind,
                 Title = e.Item.SeriesTitle is { Length: > 0 } s ? s + (e.Item.Season is { } sn && e.Item.Episode is { } ep ? $" S{sn:00}E{ep:00}" : string.Empty) : e.Item.Title,
                 Tier = e.Item.Tier,
                 EffectiveTier = e.Item.EffectiveTier,

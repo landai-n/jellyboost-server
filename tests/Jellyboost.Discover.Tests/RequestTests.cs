@@ -1,6 +1,7 @@
-using Jellyboost.Discover.Arr;
 using Jellyboost.Discover.Feeds;
+using Jellyboost.Discover.Grab;
 using Jellyboost.Discover.Storage;
+using Jellyboost.Grab;
 using Xunit;
 
 namespace Jellyboost.Discover.Tests;
@@ -9,9 +10,9 @@ public class RequestTests
 {
     private static readonly DateTime Now = new(2026, 11, 2, 12, 0, 0, DateTimeKind.Utc);
 
-    private static ArrMedia Movie(TimeSpan addedAgo, bool available = true) => new()
+    private static GrabMedia Movie(TimeSpan addedAgo, bool available = true) => new()
     {
-        MediaType = "movie", Monitored = true, IsAvailable = available, Added = Now - addedAgo,
+        MediaType = "movie", Wanted = true, IsAvailable = available, Added = Now - addedAgo,
     };
 
     private static RequestRecord Asked(TimeSpan ago) => new() { UserName = "someone", At = Now - ago };
@@ -20,7 +21,7 @@ public class RequestTests
     public void MovieStates()
     {
         Assert.Equal("searching", RequestSummary.From(Movie(TimeSpan.FromMinutes(1)), null, Now)!.State);
-        // the search Radarr ran on add is over and nothing was grabbed
+        // the search on add is over and nothing was grabbed
         Assert.Equal("notFound", RequestSummary.From(Movie(TimeSpan.FromMinutes(5)), null, Now)!.State);
         Assert.Equal("notFound", RequestSummary.From(Movie(TimeSpan.FromHours(3)), null, Now)!.State);
         Assert.Equal("unreleased", RequestSummary.From(Movie(TimeSpan.FromHours(3), available: false), null, Now)!.State);
@@ -29,7 +30,7 @@ public class RequestTests
     }
 
     [Fact]
-    public void ARunningSearchCommandMeansSearching()
+    public void ASearchJellyboostGrabIsRunningMeansSearching()
     {
         var m = Movie(TimeSpan.FromDays(3));
         m.Searching = true;
@@ -37,34 +38,65 @@ public class RequestTests
     }
 
     [Fact]
-    public void ActiveSearchCommandsAreTiedToTheirTitle()
+    public void TheSearchingFlagAndTheDownloadsAreTiedToTheirTitle()
     {
-        ArrCommand Cmd(string name, string status, int? seriesId = null, params int[] movieIds)
-            => new() { Name = name, Status = status, Body = new ArrCommandBody { SeriesId = seriesId, MovieIds = movieIds.ToList() } };
+        var titles = new[]
+        {
+            new GrabTitleSummary { Id = 1, Kind = "movie", TmdbId = 11, Wanted = true, Searching = true },
+            new GrabTitleSummary { Id = 2, Kind = "movie", TmdbId = 22, Wanted = true },
+            new GrabTitleSummary { Id = 5, Kind = "series", TmdbId = 55, Wanted = true, Searching = true },
+            new GrabTitleSummary { Id = 6, Kind = "series", TmdbId = 66 },
+            new GrabTitleSummary { Id = 7, Kind = "movie", TmdbId = 0 }, // nothing can show a title without a TMDB id
+        };
+        var downloads = new[]
+        {
+            new GrabDownload { Id = 1, TitleId = 2, State = "downloading" },
+            new GrabDownload { Id = 2, TitleId = 1, State = "imported" }, // finished: not in the queue
+            new GrabDownload { Id = 3, TitleId = 99, State = "downloading" },
+        };
 
-        var movies = new[] { new RadarrMovie { Id = 1, TmdbId = 11, Monitored = true }, new RadarrMovie { Id = 2, TmdbId = 22, Monitored = true } };
-        var m = ArrLibrary.FromRadarr(movies, Array.Empty<ArrQueueItem>(), new[] { Cmd("MoviesSearch", "started", null, 1), Cmd("MoviesSearch", "completed", null, 2) });
-        Assert.True(m["movie:11"].Searching);
-        Assert.False(m["movie:22"].Searching);
+        var map = GrabLibrary.Build(titles, downloads);
 
-        var series = new[] { new SonarrSeries { Id = 5, TmdbId = 55 }, new SonarrSeries { Id = 6, TmdbId = 66 } };
-        var s = ArrLibrary.FromSonarr(series, Array.Empty<ArrQueueItem>(), new[] { Cmd("SeasonSearch", "queued", 5), Cmd("RefreshSeries", "started", 6) });
-        Assert.True(s["tv:55"].Searching);
-        Assert.False(s["tv:66"].Searching);
+        Assert.Equal(4, map.Count);
+        Assert.True(map["movie:11"].Searching);
+        Assert.Empty(map["movie:11"].Queue);
+        Assert.False(map["movie:22"].Searching);
+        Assert.Single(map["movie:22"].Queue);
+        Assert.True(map["tv:55"].Searching);
+        Assert.False(map["tv:66"].Searching);
+        Assert.Equal((5, "tv"), (map["tv:55"].GrabId, map["tv:55"].MediaType));
     }
 
     [Fact]
-    public void SearchAgainCommands()
+    public void TheEpisodesOfADownloadAreNumberedFromTheFullTitle()
     {
-        var tv = new ArrMedia { MediaType = "tv", ArrId = 72 };
-        string Show(IEnumerable<System.Text.Json.Nodes.JsonObject> c) => string.Join(" ", c.Select(x => x.ToJsonString()));
+        var title = new GrabTitle { Id = 5, Kind = "series", TmdbId = 55 };
+        title.Episodes.Items.Add(new GrabEpisode { Id = 50, Season = 2, Episode = 1 });
+        title.Episodes.Items.Add(new GrabEpisode { Id = 51, Season = 2, Episode = 2 });
+        title.Seasons.Add(new GrabSeason { Season = 0, Episodes = 1 });
+        title.Seasons.Add(new GrabSeason { Season = 2, Episodes = 2, Wanted = true });
 
-        Assert.Equal("""{"name":"SeriesSearch","seriesId":72}""", Show(ArrLibrary.SearchCommandsFor(tv, null)));
-        Assert.Equal("""{"name":"SeriesSearch","seriesId":72}""", Show(ArrLibrary.SearchCommandsFor(tv, new List<int>())));
-        Assert.Equal(
-            """{"name":"SeasonSearch","seriesId":72,"seasonNumber":1} {"name":"SeasonSearch","seriesId":72,"seasonNumber":3}""",
-            Show(ArrLibrary.SearchCommandsFor(tv, new List<int> { 3, 1, 3 })));
-        Assert.Equal("""{"name":"MoviesSearch","movieIds":[5]}""", Show(ArrLibrary.SearchCommandsFor(new ArrMedia { MediaType = "movie", ArrId = 5 }, new List<int> { 1 })));
+        var map = GrabLibrary.Build(
+            [new GrabTitleSummary { Id = 5, Kind = "series", TmdbId = 55 }],
+            [new GrabDownload { Id = 1, TitleId = 5, State = "downloading", EpisodeIds = [50, 51] }],
+            new Dictionary<int, GrabTitle> { [5] = title });
+
+        var media = map["tv:55"];
+        Assert.Equal([(2, 1), (2, 2)], media.Queue.Single().Episodes);
+        Assert.Equal([2], media.Seasons.Select(s => s.Season)); // no specials
+        Assert.Equal([2], DownloadSummary.From(media.Queue)!.Seasons);
+        Assert.Equal(2, DownloadSummary.From(media.Queue)!.Episodes);
+    }
+
+    [Fact]
+    public void SearchAgainSearchesTheTitleOnce_OrEachSeasonInOrder()
+    {
+        var tv = new GrabMedia { MediaType = "tv", GrabId = 72 };
+
+        Assert.Equal([null], GrabLibrary.SearchSeasons(tv, null));
+        Assert.Equal([null], GrabLibrary.SearchSeasons(tv, new List<int>()));
+        Assert.Equal([1, 3], GrabLibrary.SearchSeasons(tv, new List<int> { 3, 1, 3 }));
+        Assert.Equal([null], GrabLibrary.SearchSeasons(new GrabMedia { MediaType = "movie", GrabId = 5 }, new List<int> { 1 }));
     }
 
     [Fact]
@@ -87,27 +119,27 @@ public class RequestTests
         Assert.Equal("someone", r.RequestedBy);
         Assert.Equal(Now - TimeSpan.FromDays(1), r.RequestedAt);
 
-        // added in Radarr directly: no requester, dated by Radarr
-        var direct = RequestSummary.From(Movie(TimeSpan.FromDays(3)), null, Now)!;
+        // not requested through Discover: no requester, and jellyboost-grab does not say when it took the title
+        var direct = RequestSummary.From(new GrabMedia { MediaType = "movie", Wanted = true }, null, Now)!;
         Assert.Null(direct.RequestedBy);
-        Assert.Equal(Now - TimeSpan.FromDays(3), direct.RequestedAt);
+        Assert.Null(direct.RequestedAt);
     }
 
     [Fact]
     public void NothingWhenNotWantedThereOrDownloading()
     {
-        Assert.Null(RequestSummary.From(new ArrMedia { MediaType = "movie", Monitored = false }, null, Now));
-        Assert.Null(RequestSummary.From(new ArrMedia { MediaType = "movie", Monitored = true, HasFile = true }, null, Now));
+        Assert.Null(RequestSummary.From(new GrabMedia { MediaType = "movie", Wanted = false }, null, Now));
+        Assert.Null(RequestSummary.From(new GrabMedia { MediaType = "movie", Wanted = true, HasFile = true }, null, Now));
         var downloading = Movie(TimeSpan.FromDays(1));
-        downloading.Queue.Add(new ArrQueueItem { Status = "downloading" });
+        downloading.Queue.Add(new GrabQueueItem { Download = new GrabDownload { State = "downloading" } });
         Assert.Null(RequestSummary.From(downloading, null, Now));
     }
 
     [Fact]
     public void SeriesLookAtTheWantedSeasons()
     {
-        ArrMedia Tv(params ArrSeason[] s) => new() { MediaType = "tv", Added = Now - TimeSpan.FromDays(10), Seasons = s.ToList() };
-        ArrSeason S(int n, bool monitored, int files, int aired, int total) => new() { SeasonNumber = n, Monitored = monitored, Files = files, Aired = aired, Total = total };
+        GrabMedia Tv(params GrabSeason[] s) => new() { MediaType = "tv", Added = Now - TimeSpan.FromDays(10), Seasons = s.ToList() };
+        GrabSeason S(int n, bool wanted, int onDisk, int aired, int total) => new() { Season = n, Wanted = wanted, OnDisk = onDisk, Aired = aired, Episodes = total };
 
         var waiting = RequestSummary.From(Tv(S(1, true, 8, 8, 8), S(2, true, 0, 0, 10)), null, Now)!;
         Assert.Equal("unreleased", waiting.State);

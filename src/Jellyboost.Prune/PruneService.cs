@@ -46,7 +46,7 @@ public sealed record PrunePreview(
 /// <param name="Announced">Notices created.</param>
 /// <param name="Withdrawn">Notices withdrawn (space recovered, somebody started watching).</param>
 /// <param name="Pruned">Titles deleted.</param>
-/// <param name="Postponed">Titles that could not be deleted yet (the arr is down...).</param>
+/// <param name="Postponed">Titles that could not be deleted yet (jellyboost-grab is down...).</param>
 /// <param name="WaitingForConfirmation">Titles due but held back by the nightly limits until an administrator confirms.</param>
 /// <param name="FreedBytes">Bytes deleted.</param>
 /// <param name="CapReached">True when the nightly limits cut the announcements short.</param>
@@ -332,7 +332,7 @@ public sealed class PruneService : IDisposable
                             break;
                     }
 
-                    if (outcome is { Kind: PruneOutcomeKind.Postponed, Reason: "arr-unreachable" })
+                    if (outcome is { Kind: PruneOutcomeKind.Postponed, Reason: "grab-unreachable" })
                     {
                         break; // every other title would meet the same closed door
                     }

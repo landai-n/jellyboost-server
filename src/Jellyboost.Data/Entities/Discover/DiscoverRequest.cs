@@ -2,7 +2,7 @@ using System;
 
 namespace Jellyboost.Data.Entities.Discover;
 
-/// <summary>Who requested what through Discover, since Radarr/Sonarr do not record it.</summary>
+/// <summary>Who requested what through Discover, kept here as well as in jellyboost-grab, which records who asked only as a name.</summary>
 public class DiscoverRequest
 {
     /// <summary>Gets or sets the key: <c>"movie:123"</c> or <c>"tv:456"</c>.</summary>

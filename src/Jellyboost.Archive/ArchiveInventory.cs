@@ -367,7 +367,7 @@ public sealed class ArchiveInventory : IArchiveInventory, IDisposable
         }
     }
 
-    /// <summary>Changes fields of a row (arr snapshot, sizes) without changing its state, in the DB and in memory.</summary>
+    /// <summary>Changes fields of a row (jellyboost-grab snapshot, sizes) without changing its state, in the DB and in memory.</summary>
     /// <param name="fileId">The file id.</param>
     /// <param name="mutate">The change; the tier must not be changed here, use <see cref="TryTransitionAsync"/>.</param>
     /// <param name="cancellationToken">The cancellation token.</param>

@@ -117,7 +117,7 @@ namespace Jellyfin.Server
 
             serviceCollection.AddJellyboostArchive(); // JELLYBOOST: tiered storage inventory and mover (src/Jellyboost.Archive)
 
-            serviceCollection.AddJellyboostReleases(); // JELLYBOOST: arr-releases client and "better version" API (src/Jellyboost.Releases)
+            serviceCollection.AddJellyboostReleases(); // JELLYBOOST: "better version" API over jellyboost-grab (src/Jellyboost.Releases)
 
             serviceCollection.AddJellyboostPrune(); // JELLYBOOST: "Leaving Jellyboost soon" automatic pruning (src/Jellyboost.Prune)
 
@@ -143,7 +143,9 @@ namespace Jellyfin.Server
 
             yield return typeof(Jellyboost.Discover.DiscoverServiceCollectionExtensions).Assembly; // JELLYBOOST: Discover controller, scheduled tasks and settings
             yield return typeof(Jellyboost.Archive.ArchiveServiceCollectionExtensions).Assembly; // JELLYBOOST: archive settings (jellyboost-archive)
-            yield return typeof(Jellyboost.Releases.ReleasesServiceCollectionExtensions).Assembly; // JELLYBOOST: Releases controller and settings (jellyboost-releases)
+            yield return typeof(Jellyboost.Services.ServicesServiceCollectionExtensions).Assembly; // JELLYBOOST: Services controller (service registry and endpoints)
+            yield return typeof(Jellyboost.Grab.GrabServiceCollectionExtensions).Assembly; // JELLYBOOST: jellyboost-grab settings (jellyboost-grab)
+            yield return typeof(Jellyboost.Releases.ReleasesServiceCollectionExtensions).Assembly; // JELLYBOOST: Releases controller
             yield return typeof(Jellyboost.Prune.PruneServiceCollectionExtensions).Assembly; // JELLYBOOST: Prune controller, scheduled task and settings (jellyboost-prune)
             yield return typeof(Jellyboost.Languages.LanguagesServiceCollectionExtensions).Assembly; // JELLYBOOST: Languages controller and scheduled task
         }

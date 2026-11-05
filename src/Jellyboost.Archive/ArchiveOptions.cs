@@ -38,8 +38,8 @@ public sealed class ArchiveOptions
     /// <summary>Gets or sets how often the mover looks for work when nothing wakes it.</summary>
     public TimeSpan TickInterval { get; set; } = TimeSpan.FromSeconds(2);
 
-    /// <summary>Gets or sets how long to wait before retrying arr work that was skipped because the arr was down.</summary>
-    public TimeSpan ArrRetryInterval { get; set; } = TimeSpan.FromMinutes(5);
+    /// <summary>Gets or sets how long to wait before retrying jellyboost-grab work that was skipped because the service was down.</summary>
+    public TimeSpan GrabRetryInterval { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>Gets or sets how long LTS counts as awake after its last read or write.</summary>
     public TimeSpan LtsAwakeWindow { get; set; } = TimeSpan.FromMinutes(5);

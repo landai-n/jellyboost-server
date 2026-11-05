@@ -53,7 +53,6 @@ public sealed class ConfigurationTests : IDisposable
         Assert.True(cfg.ShowOnHome);
         Assert.Equal(-1, cfg.HomePosition);
         Assert.Equal(90, cfg.NewReleaseDays);
-        Assert.Equal("released", cfg.RadarrMinimumAvailability);
         Assert.Empty(cfg.Services);
         Assert.Equal(7, cfg.EffectiveServices().Count);
     }
@@ -67,15 +66,6 @@ public sealed class ConfigurationTests : IDisposable
             TmdbToken = "tok",
             TmdbBaseUrl = "http://localhost:9999/3",
             MetadataLanguage = "fr",
-            RadarrUrl = "http://radarr:7878",
-            RadarrApiKey = "rk",
-            RadarrQualityProfileId = 4,
-            RadarrRootFolder = "/movies",
-            RadarrMinimumAvailability = "inCinemas",
-            SonarrUrl = "http://sonarr:8989",
-            SonarrApiKey = "sk",
-            SonarrQualityProfileId = 5,
-            SonarrRootFolder = "/tv",
             RequestUsers = { "u1", "u2" },
             Region = "BE",
             NewReleaseDays = 30,
@@ -97,8 +87,6 @@ public sealed class ConfigurationTests : IDisposable
         // a new manager (restart) reads the same values back
         var back = NewManager().GetConfiguration<JellyboostDiscoverConfiguration>(JellyboostDiscoverConfiguration.Key);
         Assert.Equal(("tok", "http://localhost:9999/3", "fr"), (back.TmdbToken, back.TmdbBaseUrl, back.MetadataLanguage));
-        Assert.Equal(("http://radarr:7878", "rk", 4, "/movies", "inCinemas"), (back.RadarrUrl, back.RadarrApiKey, back.RadarrQualityProfileId, back.RadarrRootFolder, back.RadarrMinimumAvailability));
-        Assert.Equal(("http://sonarr:8989", "sk", 5, "/tv"), (back.SonarrUrl, back.SonarrApiKey, back.SonarrQualityProfileId, back.SonarrRootFolder));
         Assert.Equal(new[] { "u1", "u2" }, back.RequestUsers);
         Assert.Equal(("BE", 30, 7, 50, false, 2, false, false), (back.Region, back.NewReleaseDays, back.RecentlyAddedDays, back.MinVoteCount, back.ShowOnHome, back.HomePosition, back.RecommendationsOnHome, back.RecommendationsInDiscover));
         var service = Assert.Single(back.Services);

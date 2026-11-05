@@ -132,7 +132,7 @@ public class StateStore
         }
     }
 
-    /// <summary>Who requested what through Discover ("movie:123" -> request), since Radarr/Sonarr do not record it.</summary>
+    /// <summary>Who requested what through Discover ("movie:123" -> request), since jellyboost-grab keeps only a name.</summary>
     public Dictionary<string, RequestRecord> LoadRequests()
     {
         lock (_lock)

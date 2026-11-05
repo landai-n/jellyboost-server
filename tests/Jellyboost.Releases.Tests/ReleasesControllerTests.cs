@@ -1,5 +1,6 @@
-using System.Net;
 using System.Security.Claims;
+using Jellyboost.Grab;
+using Jellyboost.Grab.Tests;
 using Jellyboost.Releases;
 using Jellyboost.Releases.Api;
 using Microsoft.AspNetCore.Http;
@@ -10,11 +11,12 @@ namespace Jellyboost.Releases.Tests;
 
 public sealed class ReleasesControllerTests : IDisposable
 {
-    private readonly FakeReleasesHandler _http = new();
+    private readonly FakeGrab _http = new();
 
     public void Dispose() => _http.Dispose();
 
-    private readonly FakeFiles _files = new() { Files = [new ReleasesFile(Guid.NewGuid(), "A", "/library/A.mkv", false, null)] };
+    private const string StsPath = "/library/A.mkv";
+    private readonly FakeFiles _files = new() { Files = [new ReleasesFile(Guid.NewGuid(), "A", StsPath, false, null)] };
     private readonly FixedConnection _conn = new();
     private readonly FakeRights _rights = new();
 
@@ -32,7 +34,7 @@ public sealed class ReleasesControllerTests : IDisposable
         }
 
         var identity = new ClaimsIdentity(claims, "test");
-        return new ReleasesController(new ReleasesService(Make.Client(_http, _conn), _files, _conn), withRights ? _rights : null)
+        return new ReleasesController(Make.Service(_http, _files, _conn), withRights ? _rights : null)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } },
         };
@@ -43,7 +45,7 @@ public sealed class ReleasesControllerTests : IDisposable
     [Fact]
     public async Task Admin_IsAllowed()
     {
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 1, 4, 4) + "]}");
+        _http.AddMovie(1, 603, "A", path: StsPath, tier: 4);
 
         var r = await Controller(Guid.NewGuid(), true).Get(Guid.NewGuid());
 
@@ -51,11 +53,10 @@ public sealed class ReleasesControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task DiscoverRequester_IsAllowed_OthersAreForbidden_WithoutCallingArrReleases()
+    public async Task DiscoverRequester_IsAllowed_OthersAreForbidden_WithoutCallingJellyboostGrab()
     {
         var requester = Guid.NewGuid();
         _rights.Allowed.Add(requester);
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"items":[]}""");
 
         Assert.NotNull((await Controller(requester, false).Get(Guid.NewGuid())).Value);
 
@@ -63,7 +64,7 @@ public sealed class ReleasesControllerTests : IDisposable
         Assert.IsType<ForbidResult>(other.Result);
         Assert.IsType<ForbidResult>((await Controller(Guid.NewGuid(), false).Search(Guid.NewGuid())).Result);
         Assert.IsType<ForbidResult>((await Controller(Guid.NewGuid(), false).CancelSearch(Guid.NewGuid())).Result);
-        Assert.Single(_http.Requests);
+        Assert.Equal(1, _http.Requests.Count(r => r.Path == "/lookup"));
     }
 
     [Fact]
@@ -81,7 +82,7 @@ public sealed class ReleasesControllerTests : IDisposable
     public async Task Unavailable_Is503WithReason(bool configured, string reason)
     {
         _conn.Connection = configured ? _conn.Connection : null;
-        _http.Throw = new HttpRequestException("down");
+        _http.Down = true;
 
         var r = await Controller(Guid.NewGuid(), true).Get(Guid.NewGuid());
 
@@ -93,7 +94,7 @@ public sealed class ReleasesControllerTests : IDisposable
     [Fact]
     public async Task Search_Conflicts_And404()
     {
-        _http.Handler = (_, _) => (HttpStatusCode.OK, "{\"items\":[" + Make.Item("radarr", 1, 1, 1) + "]}");
+        _http.AddMovie(1, 603, "A", path: StsPath, tier: 1);
         var c = Controller(Guid.NewGuid(), true);
         var best = await c.Search(Guid.NewGuid());
         Assert.Equal(409, Status(best));
@@ -104,55 +105,46 @@ public sealed class ReleasesControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task OutOfSync_AnySignedInUser_RevertsTheFileBeingPlayed()
+    public async Task OutOfSync_AnySignedInUser_PutsTheReplacedFileBack()
     {
         var user = Guid.NewGuid();
-        _http.Handler = (route, body) => route == "POST /revert"
-            ? (HttpStatusCode.OK, """{"reverted":[{"id":4,"kind":"dub","lang":"french","status":"reverting","walk":9,"app":"radarr","itemId":1}]}""")
-            : (HttpStatusCode.NotFound, """{"error":"not found"}""");
+        _http.AddMovie(1, 603, "A", path: StsPath, tier: 1);
+        _http.Files[1].Add(new GrabFileSummary { Id = 4, Path = "/library/before.mkv", State = "replaced" });
 
         // neither an administrator nor a Discover requester: "Out of sync" is open to everyone watching
         var r = await Controller(user, false, withRights: false).OutOfSync(Guid.NewGuid(), "dub");
 
         var done = Assert.Single(r.Value!.Reverted);
-        Assert.Equal(("dub", "french", "reverting"), (done.Kind, done.Language, done.Status));
-        var request = Assert.Single(_http.Requests);
-        Assert.Equal("/revert", request.Path);
-        using var json = System.Text.Json.JsonDocument.Parse(request.Body);
-        Assert.Equal("/library/A.mkv", json.RootElement.GetProperty("paths")[0].GetString());
-        Assert.Equal("dub", json.RootElement.GetProperty("kind").GetString());
-        Assert.Equal("out of sync", json.RootElement.GetProperty("reason").GetString());
-        Assert.Equal(user.ToString("N"), json.RootElement.GetProperty("user").GetString());
+        Assert.Equal(("dub", null, "reverted"), (done.Kind, done.Language, done.Status));
+        Assert.Single(_http.Requests, x => x.Route == "POST /files/4/restore");
     }
 
     [Fact]
-    public async Task OutOfSync_NothingAdded_Is404NothingToUndo()
+    public async Task OutOfSync_NothingReplaced_Is404NothingToUndo()
     {
-        _http.Handler = (_, _) => (HttpStatusCode.NotFound, """{"error":"nothing to undo: no subtitle or dub was added to this file"}""");
+        _http.AddMovie(1, 603, "A", path: StsPath, tier: 1);
 
         var r = await Controller(Guid.NewGuid(), false).OutOfSync(Guid.NewGuid());
 
         Assert.Equal(404, Status(r));
         Assert.Equal("nothing-to-undo", ((JellyboostReleasesError)((ObjectResult)r.Result!).Value!).Reason);
-        using var json = System.Text.Json.JsonDocument.Parse(Assert.Single(_http.Requests).Body);
-        Assert.False(json.RootElement.TryGetProperty("kind", out _));
     }
 
     [Fact]
     public async Task OutOfSync_BadKind_ArchivedFile_UnknownItem_AndUnavailable()
     {
-        _http.Handler = (_, _) => (HttpStatusCode.OK, """{"reverted":[]}""");
         var c = Controller(Guid.NewGuid(), false);
 
         Assert.Equal(400, Status(await c.OutOfSync(Guid.NewGuid(), "audio")));
 
-        _files.Files = [new ReleasesFile(Guid.NewGuid(), "A", "/library/A.mkv", true, null)];
+        _files.Files = [new ReleasesFile(Guid.NewGuid(), "A", StsPath, true, null)];
         Assert.Equal(404, Status(await c.OutOfSync(Guid.NewGuid())));
-        Assert.Empty(_http.Requests); // an archived file has nothing added: arr-releases is not asked
+        Assert.Empty(_http.Requests); // an archived file has nothing replaced: jellyboost-grab is not asked
 
         _files.Files = null;
         Assert.IsType<NotFoundResult>((await c.OutOfSync(Guid.NewGuid())).Result);
 
+        _files.Files = [new ReleasesFile(Guid.NewGuid(), "A", StsPath, false, null)];
         _conn.Connection = null;
         Assert.Equal(503, Status(await c.OutOfSync(Guid.NewGuid())));
     }

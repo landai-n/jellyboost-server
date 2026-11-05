@@ -108,7 +108,7 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
 
         _pf.Watchlist.Entries.Clear();
         _f.Disk.Volumes.Clear();
-        _f.Arr.Reset();
+        _f.Grab.Reset();
         await ClearNoticesAsync();
         SetConfig(_ => { });
     }
@@ -406,7 +406,7 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         _pf.Watchlist.Entries.Add(new ArchiveWatchlistEntry(announced[1].Item.Id, "request", "someone"));
         Save(Admin, announced[2].Item, d => MarkPaused(d, DateTime.UtcNow.AddDays(-1)));
         var protectedCount = 3;
-        _f.Arr.Reset();
+        _f.Grab.Reset();
 
         SetSpace(freePercent: 1);
         var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
@@ -425,8 +425,8 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
 
         var pruned = log.Where(n => n.State == PruneNotice.Pruned).ToList();
         Assert.All(pruned, n => Assert.True(n.FreedBytes > 0));
-        Assert.Contains("prune-delete", _f.Arr.Calls); // the arr deletes and unmonitors; the title stays in the arr
-        Assert.DoesNotContain("restore", _f.Arr.Calls);
+        Assert.Contains("prune-delete", _f.Grab.Calls); // jellyboost-grab deletes and stops wanting it; the title stays known
+        Assert.DoesNotContain("restore", _f.Grab.Calls);
 
         // watch history stays: Jellyfin keeps the user data of the removed item (it comes back with the title)
         Assert.Contains(pruned, n => n.ItemId == movies[4].Item.Id);
@@ -438,29 +438,29 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
     }
 
     [Fact]
-    public async Task ArrDown_PostponesTheDeletion_UntilItIsBack()
+    public async Task GrabDown_PostponesTheDeletion_UntilItIsBack()
     {
-        var movies = await MakeMoviesAsync("pr-mv-arr", ["R1 (2001)", "R2 (2002)", "R3 (2003)"]);
+        var movies = await MakeMoviesAsync("pr-mv-grab", ["R1 (2001)", "R2 (2002)", "R3 (2003)"]);
         await AgeAllAsync(movies, 300);
         SetConfig(c => c.Enabled = true);
         SetSpace(freePercent: 1);
         await Prune.RunAsync(false, CancellationToken.None);
         var pending = await Notices.PendingAsync(CancellationToken.None);
         Assert.NotEmpty(pending);
-        _f.Arr.Reset();
-        _f.Arr.Down = true;
+        _f.Grab.Reset();
+        _f.Grab.Down = true;
 
         var day = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(8));
 
         Assert.Equal(0, day.Pruned);
         Assert.True(day.Postponed >= 1);
-        Assert.All(movies, m => Assert.True(File.Exists(m.Path), "never delete what the arr still tracks"));
-        Assert.DoesNotContain("prune-delete", _f.Arr.Calls);
+        Assert.All(movies, m => Assert.True(File.Exists(m.Path), "never delete what jellyboost-grab still tracks"));
+        Assert.DoesNotContain("prune-delete", _f.Grab.Calls);
         var still = await Notices.PendingAsync(CancellationToken.None);
         Assert.Equal(pending.Count, still.Count);
-        Assert.Equal("arr-unreachable", still.First().Note);
+        Assert.Equal("grab-unreachable", still.First().Note);
 
-        _f.Arr.Reset();
+        _f.Grab.Reset();
         var retry = await Prune.RunAsync(false, CancellationToken.None, DateTime.UtcNow.AddDays(9));
         Assert.Equal(pending.Count, retry.Pruned);
         Assert.Empty(await Notices.PendingAsync(CancellationToken.None));
@@ -547,7 +547,7 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         SetConfig(c => c.Enabled = true);
         SetSpace(freePercent: 1);
         _f.Log.Reset();
-        _f.Arr.Reset();
+        _f.Grab.Reset();
         using var atime = new AtimeWatch(rows.Select(r => r.LtsPath).ToArray(), _f.Lts);
 
         // planning and announcing read no LTS file
@@ -568,8 +568,8 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         Assert.All(rows, r => Assert.True(File.Exists(r.LtsPath), "the disk is not woken for each title"));
         Assert.All(rows, r => Assert.Null(Inventory.GetByFile(r.FileId)));
         Assert.False(File.Exists(movies[2].Path));
-        Assert.DoesNotContain("prune-unmonitor", _f.Arr.Calls); // archived: the arr was told when it was archived, nothing to ask again
-        Assert.Contains("prune-delete", _f.Arr.Calls); // the title still on STS
+        Assert.DoesNotContain("prune-unmonitor", _f.Grab.Calls); // archived: jellyboost-grab was told when it was archived, nothing to ask again
+        Assert.Contains("prune-delete", _f.Grab.Calls); // the title still on STS
         Assert.All(movies, m => Assert.Null(Library.GetItemById(m.Item.Id)));
 
         // the mover deletes the batch when the disk is awake anyway

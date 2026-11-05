@@ -23,6 +23,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Jellyboost.Grab.Tests\FakeGrab.cs" Link="FakeGrab.cs" />
+    <Compile Include="..\Jellyboost.Grab.Tests\GrabRequest.cs" Link="GrabRequest.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Jellyboost.Releases\Jellyboost.Releases.csproj" />
   </ItemGroup>
 

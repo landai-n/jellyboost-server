@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\MediaBrowser.Providers\MediaBrowser.Providers.csproj" />
     <ProjectReference Include="..\Jellyboost.Abstractions\Jellyboost.Abstractions.csproj" />
     <ProjectReference Include="..\Jellyboost.Data\Jellyboost.Data.csproj" />
+    <ProjectReference Include="..\Jellyboost.Grab\Jellyboost.Grab.csproj" />
   </ItemGroup>
 
 </Project>
