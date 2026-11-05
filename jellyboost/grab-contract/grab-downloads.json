@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/downloads",
+    "auth": "bearer"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "titleId": 2,
+        "episodeIds": [
+          2
+        ],
+        "purpose": "missing",
+        "title": "Beta S01E01 1080p WEB h264-GRACE",
+        "indexer": "PrivateTracker",
+        "state": "downloading",
+        "progress": 42.5,
+        "size": 943718400,
+        "sizeLeft": 542638080,
+        "rate": 2000000.0,
+        "eta": 300,
+        "expectedTier": 2,
+        "expectedTierLabel": "T2",
+        "searchId": 1,
+        "addedAt": "2026-11-05T09:43:05+00:00",
+        "error": null
+      }
+    ]
+  }
+}
