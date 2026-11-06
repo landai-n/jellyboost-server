@@ -14,6 +14,8 @@ public sealed class GrabForwardingTests
     [InlineData("POST", "titles/12/stop")]
     [InlineData("POST", "titles/12/upgrade")]
     [InlineData("POST", "titles/12/french-dub")]
+    [InlineData("POST", "titles/12/dub")]
+    [InlineData("POST", "settings/preview")]
     [InlineData("DELETE", "titles/12/upgrade")]
     [InlineData("DELETE", "downloads/3")]
     [InlineData("delete", "seeding/3")]
@@ -27,6 +29,8 @@ public sealed class GrabForwardingTests
     [InlineData("PATCH", "titles/1")]
     [InlineData("GET", "titles/1/../../x")]
     [InlineData("GET", "titles/1/files")]
+    [InlineData("POST", "settings")]
+    [InlineData("POST", "settings/preview/x")]
     [InlineData("PATCH", "downloads")]
     public void AnythingElse_IsNot(string method, string path) => Assert.False(GrabForwarding.IsAllowed(method, path));
 
