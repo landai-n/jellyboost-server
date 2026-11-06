@@ -101,7 +101,20 @@ public interface IGrabClient
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The health.</returns>
     Task<GrabHealth> GetHealthAsync(CancellationToken ct);
+
+    /// <summary>Passes a call of the dashboard to jellyboost-grab unchanged (<see cref="GrabForwarding"/> says which).</summary>
+    /// <param name="method">The HTTP method.</param>
+    /// <param name="pathAndQuery">grab's path and query string, without a leading slash.</param>
+    /// <param name="body">The JSON body; null for none.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>grab's status and body, errors included; throws <see cref="GrabException"/> only when grab cannot be reached.</returns>
+    Task<GrabForwarded> ForwardAsync(HttpMethod method, string pathAndQuery, string? body, CancellationToken ct);
 }
+
+/// <summary>What jellyboost-grab answered to a forwarded call.</summary>
+/// <param name="Status">The HTTP status.</param>
+/// <param name="Body">The JSON body as sent (may be empty).</param>
+public sealed record GrabForwarded(int Status, string Body);
 
 /// <summary>
 /// The one client of jellyboost-grab: bearer token from <see cref="IGrabConnectionProvider"/>, every path through the
@@ -280,6 +293,41 @@ public sealed class GrabClient : IGrabClient
     /// <inheritdoc />
     public Task<GrabHealth> GetHealthAsync(CancellationToken ct)
         => RequireAsync<GrabHealth>(HttpMethod.Get, "health", null, Quick, ct, authenticate: false);
+
+    /// <inheritdoc />
+    public async Task<GrabForwarded> ForwardAsync(HttpMethod method, string pathAndQuery, string? body, CancellationToken ct)
+    {
+        var connection = _connection.Get() ?? throw new GrabException(GrabFailure.NotConfigured, "jellyboost-grab is not configured.");
+        using var request = new HttpRequestMessage(method, new Uri(connection.BaseUrl, pathAndQuery));
+        if (connection.Token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.Token);
+        }
+
+        request.Headers.Accept.ParseAdd("application/json");
+        if (!string.IsNullOrEmpty(body))
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(method == HttpMethod.Post ? Slow : Quick);  // a search answers when it is over
+        try
+        {
+            using var http = _http.CreateClient(HttpClientName);
+            using var response = await http.SendAsync(request, limit.Token).ConfigureAwait(false);
+            return new GrabForwarded((int)response.StatusCode, await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false));
+        }
+        catch (HttpRequestException e)
+        {
+            _logger.LogInformation("jellyboost-grab {Method} {Path} failed: {Reason}", method, pathAndQuery.Split('?')[0], e.HttpRequestError);
+            throw new GrabException(GrabFailure.Unreachable, "jellyboost-grab cannot be reached.");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new GrabException(GrabFailure.Unreachable, "jellyboost-grab did not answer in time.");
+        }
+    }
 
     private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
 
