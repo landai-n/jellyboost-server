@@ -30,6 +30,19 @@ public class ReleasesClientTests
     }
 
     [Fact]
+    public async Task Lookup_TakesGrabsEffectiveTier_WhenNoFrenchDubExists()
+    {
+        var fake = new FakeGrab();
+        fake.AddMovie(5, 603, "The A", path: A, tier: 3);
+        var file = fake.Files[5].Single();
+        fake.LookupFor = paths => [new GrabLookupItem { Path = A, TitleId = 5, FileId = file.Id, Tier = 3, TierLabel = "T3", EffectiveTier = 1 }];
+
+        var i = Assert.Single(await Make.Client(fake).LookupAsync([A], default));
+
+        Assert.Equal((3, 1), (i.Tier, i.EffectiveTier)); // the best that exists: nothing to offer
+    }
+
+    [Fact]
     public async Task Lookup_Episode_NamesTheSeriesSeasonAndEpisode_AndOnlyItsOwnDownloadIsItsWalk()
     {
         var fake = new FakeGrab();

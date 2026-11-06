@@ -191,7 +191,7 @@ public sealed class GrabReleasesClient : IReleasesClient
             Path = file.Path,
             OriginalLanguage = title?.OriginalLanguage,
             Tier = file.Tier,
-            EffectiveTier = file.Tier,
+            EffectiveTier = file.EffectiveTier ?? file.Tier,
             Walk = running is null ? null : WalkOf(running, file.Tier),
         };
     }

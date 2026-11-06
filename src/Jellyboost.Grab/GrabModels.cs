@@ -434,6 +434,10 @@ public sealed class GrabLookupItem
     [JsonPropertyName("covers")]
     public JsonElement? Covers { get; set; }
 
+    /// <summary>Gets or sets the tier relative to what exists (without a French dub, T3 to T5 count as T1 to T3); null from a grab before 1.5.5.</summary>
+    [JsonPropertyName("effectiveTier")]
+    public int? EffectiveTier { get; set; }
+
     /// <summary>Gets a value indicating whether jellyboost-grab knows the file.</summary>
     [JsonIgnore]
     public bool Known => TitleId is not null && FileId is not null;
