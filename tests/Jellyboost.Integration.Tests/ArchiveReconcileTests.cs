@@ -107,6 +107,49 @@ public sealed class ArchiveReconcileTests : ArchiveTestBase, IClassFixture<Archi
     }
 
     [Fact]
+    public async Task DeleteArchived_QueuesTheLtsCopy_DropsTheRowTheItemAndTheMarkerFolder()
+    {
+        var folder = await MakeLibraryAsync("del-movie", CollectionTypeOptions.movies, "Movie");
+        var path = Fake(Path.Combine(folder, "Del Movie (2020)", "Del Movie (2020) [Bluray-1080p].mkv"), 120_000);
+        var other = Fake(Path.Combine(folder, "Kept Movie (2021)", "Kept Movie (2021) [Bluray-1080p].mkv"), 120_000);
+        await ScanAsync();
+        var movie = Assert.IsType<Movie>(Library.FindByPath(path, false));
+        var kept = Assert.IsType<Movie>(Library.FindByPath(other, false));
+        await SeedStreamsAsync(movie);
+        var client = await ClientAsync();
+
+        // a library file is not deleted here
+        using (var sts = await client.DeleteAsync($"Jellyboost/Archive/Items/{kept.Id}"))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, sts.StatusCode);
+        }
+
+        _f.Options.LtsAwakeWindow = TimeSpan.Zero; // the archive disk "sleeps": the delete waits in the queue
+        await ArchiveAsync(client, movie.Id);
+        var row = Inventory.GetByItem(movie.Id)!;
+        var before = await PendingDeletesAsync(client);
+        _f.Log.Reset();
+
+        using (var response = await client.DeleteAsync($"Jellyboost/Archive/Items/{movie.Id}"))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        Assert.Null(Inventory.GetByFile(row.FileId));
+        Assert.Null(Library.GetItemById(movie.Id));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(path)));
+        Assert.True(File.Exists(row.LtsPath)); // not yet: the disk was not woken
+        Assert.Empty(_f.Log.LtsHits);
+        Assert.Equal(before + 1, await PendingDeletesAsync(client));
+        Assert.NotNull(Library.GetItemById(kept.Id));
+
+        _f.Options.LtsAwakeWindow = TimeSpan.FromMinutes(5);
+        Readers.NoteLtsActivity();
+        await Mover.RunDeferredDeletesAsync(CancellationToken.None);
+        Assert.False(File.Exists(row.LtsPath));
+    }
+
+    [Fact]
     public async Task EpisodeUpgradeAfterRestore_DropsTheStaleRow_OfThatEpisodeOnly()
     {
         var root = await AddLibraryAsync("up-show", CollectionTypeOptions.tvshows, "Series", "Season", "Episode");

@@ -206,6 +206,55 @@ public class ArchiveController : ControllerBase
         return await _store.CancelAsync(id, "Cancelled by an administrator").ConfigureAwait(false) ? NoContent() : Conflict("The job already ended.");
     }
 
+    /// <summary>
+    /// Deletes an archived movie or episode: its archive copy and sidecars are queued for deletion (they go in the next batch
+    /// while the archive disk is awake, it is never woken for this), its inventory row is removed, the folder left on the
+    /// library disk with only the archive marker in it goes, and the library forgets the item (its user data stays, detached,
+    /// and comes back with a file of the same title). For a title kept twice: archived, and a newer copy in the library.
+    /// </summary>
+    /// <param name="itemId">The movie or episode.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="204">Deleted.</response>
+    /// <response code="404">Item not found.</response>
+    /// <response code="409">Not an archived movie or episode, or its file is moving.</response>
+    /// <returns>An empty result.</returns>
+    [HttpDelete("Items/{itemId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult> DeleteArchived([FromRoute, Required] Guid itemId, CancellationToken cancellationToken)
+    {
+        var item = _libraryManager.GetItemById(itemId);
+        if (item is null)
+        {
+            return NotFound();
+        }
+
+        if (item is not (MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode))
+        {
+            return Conflict("Only a movie or an episode can be deleted here.");
+        }
+
+        var row = _inventory.GetByItem(itemId);
+        if (row is null || row.Tier != StorageTier.Lts)
+        {
+            return Conflict(row is null || row.Tier == StorageTier.Sts
+                ? "The item is not archived; delete library files with Jellyfin's own delete."
+                : $"The file is moving ({row.Tier}); try again once it has settled.");
+        }
+
+        await _inventory.QueueLtsDeleteAsync(row.LtsPath, "deleted", row.FileId, row.Bytes, cancellationToken).ConfigureAwait(false);
+        foreach (var sidecar in _inventory.GetSidecars(row).Select(s => s.Lts).Where(p => !string.IsNullOrEmpty(p)))
+        {
+            await _inventory.QueueLtsDeleteAsync(sidecar, "deleted", row.FileId, 0, cancellationToken).ConfigureAwait(false);
+        }
+
+        await _inventory.RemoveAsync(row.FileId, cancellationToken).ConfigureAwait(false);
+        RemoveMarkerFolder(Path.GetDirectoryName(row.StsPath));
+        _libraryManager.DeleteItem(item, new DeleteOptions { DeleteFileLocation = false, DeleteFromExternalProvider = false });
+        return NoContent();
+    }
+
     /// <summary>Gets the tier of each media file below an item.</summary>
     /// <param name="itemId">The item (movie, series, season or episode).</param>
     /// <response code="200">Tiers returned.</response>
@@ -393,5 +442,35 @@ public class ArchiveController : ControllerBase
             Cancelled = outcomes.Count(o => o.Outcome == "cancelled-archive"),
             Jobs = outcomes.Where(o => o.Job is not null).Select(o => Map(o.Job!)).ToArray(),
         };
+    }
+
+    /// <summary>Removes a library folder that holds nothing but the archive marker (never a library root).</summary>
+    /// <param name="directory">The folder.</param>
+    private void RemoveMarkerFolder(string? directory)
+    {
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)
+            || _libraryManager.GetVirtualFolders().SelectMany(f => f.Locations ?? [])
+                .Any(l => string.Equals(Path.TrimEndingDirectorySeparator(l), Path.TrimEndingDirectorySeparator(directory), StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        try
+        {
+            var entries = Directory.EnumerateFileSystemEntries(directory).ToArray();
+            if (entries.All(e => Path.GetFileName(e) == ArchiveService.MarkerFileName))
+            {
+                foreach (var marker in entries)
+                {
+                    System.IO.File.Delete(marker);
+                }
+
+                Directory.Delete(directory);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // an untidy folder is harmless: Jellyfin shows no item for it
+        }
     }
 }
