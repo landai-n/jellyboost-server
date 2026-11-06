@@ -13,6 +13,7 @@ public sealed class GrabForwardingTests
     [InlineData("PATCH", "settings")]
     [InlineData("POST", "titles/12/stop")]
     [InlineData("POST", "titles/12/upgrade")]
+    [InlineData("POST", "titles/12/french-dub")]
     [InlineData("DELETE", "titles/12/upgrade")]
     [InlineData("DELETE", "downloads/3")]
     [InlineData("delete", "seeding/3")]

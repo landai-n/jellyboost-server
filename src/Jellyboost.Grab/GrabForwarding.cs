@@ -4,7 +4,7 @@ namespace Jellyboost.Grab;
 
 /// <summary>
 /// The calls of jellyboost-grab the dashboard may make through <c>Jellyboost/Grab/{path}</c>: the grab dashboard pages'
-/// (downloads, wanted, upgrades, seeding, events, settings). Anything else, <c>/lookup</c> and the file calls among them,
+/// (downloads, wanted, upgrades with the French dub mark, seeding, events, settings). Anything else, <c>/lookup</c> and the file calls among them,
 /// stays with Jellyboost's own code.
 /// </summary>
 public static partial class GrabForwarding
@@ -13,7 +13,7 @@ public static partial class GrabForwarding
     [
         ("GET", Allow()),
         ("PATCH", new Regex("^settings$", RegexOptions.CultureInvariant)),
-        ("POST", new Regex(@"^titles/\d+/(stop|upgrade|search)$", RegexOptions.CultureInvariant)),
+        ("POST", new Regex(@"^titles/\d+/(stop|upgrade|search|french-dub)$", RegexOptions.CultureInvariant)),
         ("DELETE", new Regex(@"^(downloads/\d+|seeding/\d+|titles/\d+/upgrade)$", RegexOptions.CultureInvariant)),
     ];
 
