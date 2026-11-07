@@ -9,7 +9,20 @@
     "body": [
       {
         "id": 1,
-        "at": "2026-11-05T10:52:28+00:00",
+        "at": "2026-11-06T20:03:22+00:00",
+        "kind": "dub-seen",
+        "titleId": 2,
+        "episodeId": null,
+        "downloadId": null,
+        "data": {
+          "language": "french",
+          "seen": "yes",
+          "releases": 2
+        }
+      },
+      {
+        "id": 2,
+        "at": "2026-11-06T20:03:22+00:00",
         "kind": "searched",
         "titleId": 2,
         "episodeId": 2,
@@ -22,8 +35,8 @@
         }
       },
       {
-        "id": 2,
-        "at": "2026-11-05T10:52:28+00:00",
+        "id": 3,
+        "at": "2026-11-06T20:03:22+00:00",
         "kind": "searched",
         "titleId": 2,
         "episodeId": 2,

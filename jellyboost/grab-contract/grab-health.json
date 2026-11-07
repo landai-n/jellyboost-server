@@ -15,7 +15,9 @@
       "files": 2,
       "downloadsActive": 1,
       "dryRun": false,
-      "degraded": []
+      "degraded": [],
+      "version": "1.6.0",
+      "align": null
     }
   }
 }
