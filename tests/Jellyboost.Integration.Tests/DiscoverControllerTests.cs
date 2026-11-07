@@ -42,6 +42,7 @@ public sealed class DiscoverControllerTests : IClassFixture<JellyfinApplicationF
     [Theory]
     [InlineData("/Jellyboost/Discover/Rows")]
     [InlineData("/Jellyboost/Discover/Live")]
+    [InlineData("/Jellyboost/Discover/Search?query=derry")]
     [InlineData("/Jellyboost/Discover/Config/Effective")]
     public async Task Get_WithoutAuth_ReturnsUnauthorized(string url)
     {

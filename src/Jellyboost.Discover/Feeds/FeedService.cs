@@ -328,6 +328,34 @@ public class FeedService
         };
     }
 
+    /// <summary>
+    /// Movies or series matching a text in the user's language, whatever service streams them (or none):
+    /// anything can be requested. Blank text gives an empty page; null when the media type is not allowed.
+    /// </summary>
+    public async Task<JellyboostDiscoverRowPage?> SearchAsync(string text, string mediaType, int page, string? jellyfinUserId, CancellationToken ct)
+    {
+        if (mediaType is not ("movie" or "tv"))
+        {
+            return null;
+        }
+
+        text = text.Trim();
+        if (text.Length == 0)
+        {
+            return new JellyboostDiscoverRowPage();
+        }
+
+        page = Math.Clamp(page, 1, 500);
+        var res = await _tmdb.SearchTitlesAsync(mediaType, text, LocaleFor(jellyfinUserId), page, ct).ConfigureAwait(false);
+        var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
+        return new JellyboostDiscoverRowPage
+        {
+            Items = StatusOverlay.Apply(res.Results.Where(r => r.Id > 0).Select(r => ToItem(r, mediaType)), grab, _library.Get()),
+            Page = page,
+            TotalPages = Math.Clamp(res.TotalPages, 1, 500),
+        };
+    }
+
     private static string Day(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     internal static Dictionary<string, string> DiscoverQuery(JellyboostDiscoverRowConfig row, string mediaType, int page, JellyboostDiscoverConfiguration cfg, DateTime today, string language)
