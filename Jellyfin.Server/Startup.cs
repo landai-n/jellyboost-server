@@ -195,7 +195,10 @@ namespace Jellyfin.Server
                         ContentTypeProvider = extensionProvider,
                         OnPrepareResponse = (context) =>
                         {
-                            if (Path.GetFileName(context.File.Name).Equals("index.html", StringComparison.Ordinal))
+                            // JELLYBOOST: the web config (config.json) and the other JSON files keep their names across
+                            // releases too; without a header browsers kept stock copies for weeks
+                            if (Path.GetFileName(context.File.Name).Equals("index.html", StringComparison.Ordinal)
+                                || Path.GetExtension(context.File.Name).Equals(".json", StringComparison.OrdinalIgnoreCase))
                             {
                                 context.Context.Response.Headers.CacheControl = new StringValues("no-cache");
                             }
