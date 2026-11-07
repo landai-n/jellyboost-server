@@ -145,6 +145,14 @@ public class MiscTests
     }
 
     [Fact]
+    public async Task TitleSearchAsksForOneMediaTypeAndPage()
+    {
+        var (c, rec) = Tmdb("eyJhbGciOi.payload.sig");
+        await c.SearchTitlesAsync("tv", "Derry & co", "fr", 3, CancellationToken.None);
+        Assert.Equal("https://tmdb.test/3/search/tv?query=Derry%20%26%20co&page=3&include_adult=false&language=fr", rec.Calls[0].Req.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
     public async Task RecommendationsAskForTheTitlesFirstPage()
     {
         var (c, rec) = Tmdb("eyJhbGciOi.payload.sig");

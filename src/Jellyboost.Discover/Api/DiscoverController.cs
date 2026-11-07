@@ -164,6 +164,36 @@ public class DiscoverController : ControllerBase
         }
     }
 
+    /// <summary>Movies or series matching a text, on every service (the Discover search bar).</summary>
+    [HttpGet("Search", Name = "SearchDiscover")]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
+    public async Task<ActionResult<JellyboostDiscoverRowPage>> Search(
+        [FromQuery] string query = "",
+        [FromQuery] string type = "movie",
+        [FromQuery] int page = 1,
+        CancellationToken ct = default)
+    {
+        if (UserId is not { } user)
+        {
+            return Unauthorized();
+        }
+
+        if (query.Length > 200)
+        {
+            return BadRequest(new JellyboostDiscoverMessageResponse { Message = "query is too long" });
+        }
+
+        try
+        {
+            var result = await _feeds.SearchAsync(query, type, page, user, ct).ConfigureAwait(false);
+            return result is null ? BadRequest(new JellyboostDiscoverMessageResponse { Message = "type must be movie or tv" }) : result;
+        }
+        catch (ServiceException e)
+        {
+            return Error(e);
+        }
+    }
+
     [HttpGet("Genres/{mediaType}", Name = "GetDiscoverGenres")]
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<List<JellyboostDiscoverGenreInfo>>> Genres([FromRoute] string mediaType, CancellationToken ct)

@@ -115,6 +115,22 @@ public sealed class LocaleTests : IDisposable
     }
 
     [Fact]
+    public async Task SearchFindsTitlesOfOneTypeInTheUserLanguage()
+    {
+        var page = await _feeds.SearchAsync(" derry ", "tv", 2, French.ToString("N"), CancellationToken.None);
+        var found = Assert.Single(page!.Items);
+        Assert.Equal(("Found fr", "tv", 9, 2021), (found.Title, found.MediaType, found.TmdbId, found.Year));
+        Assert.Equal(ItemStatus.Missing, found.Status);
+        Assert.Equal((2, 3), (page.Page, page.TotalPages));
+        Assert.Equal(new[] { "fr" }, _tmdb.Languages("/search/tv"));
+
+        // nothing typed: nothing asked; a media type that does not exist: refused
+        Assert.Empty((await _feeds.SearchAsync("  ", "movie", 1, French.ToString("N"), CancellationToken.None))!.Items);
+        Assert.Empty(_tmdb.Languages("/search/movie"));
+        Assert.Null(await _feeds.SearchAsync("derry", "person", 1, French.ToString("N"), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task GenresAreInTheUserLanguage()
     {
         var fr = await _feeds.GetGenresAsync("movie", French.ToString("N"), CancellationToken.None);
@@ -160,6 +176,8 @@ public sealed class LocaleTests : IDisposable
             {
                 _ when path.StartsWith("/3/discover/", StringComparison.Ordinal)
                     => $$"""{"page":1,"total_pages":1,"results":[{"id":7,"title":"Discover {{language}}","popularity":1}]}""",
+                _ when path.StartsWith("/3/search/", StringComparison.Ordinal)
+                    => $$"""{"page":2,"total_pages":3,"results":[{"id":0,"title":"No id"},{"id":9,"name":"Found {{language}}","first_air_date":"2021-01-15"}]}""",
                 _ when path.StartsWith("/3/genre/", StringComparison.Ordinal)
                     => $$"""{"genres":[{"id":1,"name":"Genre {{language}}"}]}""",
                 _ when path.StartsWith("/3/movie/", StringComparison.Ordinal)
