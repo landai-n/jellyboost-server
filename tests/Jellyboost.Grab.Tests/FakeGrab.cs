@@ -49,6 +49,9 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
     /// <summary>Gets or sets an answer for <c>POST /lookup</c> computed from the paths; by default the files are found by path.</summary>
     public Func<IReadOnlyList<string>, IEnumerable<GrabLookupItem>>? LookupFor { get; set; }
 
+    /// <summary>Gets or sets the dashboard's (dub, subtitle) language lists that <c>GET /settings</c> answers; null: no such route.</summary>
+    public (string Dubs, string Subs)? Ladder { get; set; }
+
     /// <summary>Gets or sets a callback run when a title is rescanned (the files come back).</summary>
     public Action<GrabTitle>? OnRescan { get; set; }
 
@@ -181,6 +184,14 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
 
                 OnRescan?.Invoke(t5);
                 return Reply(HttpStatusCode.OK, new JsonObject { ["ok"] = true });
+            case ("GET", ["settings"]) when Ladder is { } ladder:
+                return Reply(HttpStatusCode.OK, new JsonObject
+                {
+                    ["settings"] = new JsonArray(
+                        new JsonObject { ["key"] = "dubLanguages", ["group"] = "languages", ["type"] = "text", ["value"] = ladder.Dubs },
+                        new JsonObject { ["key"] = "subLanguages", ["group"] = "languages", ["type"] = "text", ["value"] = ladder.Subs },
+                        new JsonObject { ["key"] = "maxDownloads", ["group"] = "downloads", ["type"] = "int", ["value"] = 3 }),
+                });
             case ("POST", ["lookup"]):
                 return Lookup(json!);
             case ("DELETE", ["files", _]):

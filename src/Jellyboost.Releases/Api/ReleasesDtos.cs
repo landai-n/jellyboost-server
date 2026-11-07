@@ -96,8 +96,20 @@ public class JellyboostReleasesItem
     /// <summary>Gets or sets live (jellyboost-grab answered), snapshot (only the archive's record is left), measured (worked out from the tracks of the files) or none (nothing known).</summary>
     public string Source { get; set; } = "none";
 
-    /// <summary>Gets or sets the tier ladder of the title: standard or french. The tier numbers mean different things on each.</summary>
+    /// <summary>
+    /// Gets or sets the tier ladder of the title: standard, or the dub language the title is in (french, else its ISO 639-1 code).
+    /// The tier numbers mean different things on each.
+    /// </summary>
     public string Ladder { get; set; } = "standard";
+
+    /// <summary>Gets or sets the ISO 639-1 code of the dub language the title is in (its tiers then need that audio); null on the standard ladder.</summary>
+    public string? LadderLanguage { get; set; }
+
+    /// <summary>Gets or sets the languages jellyboost-grab wants audio in besides the original, most important first (ISO 639-1).</summary>
+    public string[] DubLanguages { get; set; } = [];
+
+    /// <summary>Gets or sets the languages jellyboost-grab wants subtitles in, most important first; the first one is required (ISO 639-1).</summary>
+    public string[] SubLanguages { get; set; } = [];
 
     /// <summary>Gets or sets the tiers better than the worst one, best first.</summary>
     public int[] BetterTiers { get; set; } = [];

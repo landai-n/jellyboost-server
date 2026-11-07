@@ -142,6 +142,23 @@ public static class ReleaseTiers
         return Undefined.Contains(v) ? "und" : v;
     }
 
+    /// <summary>The ISO 639-1 code of a language name or code (<c>English</c>, <c>eng</c>, <c>en</c> all give <c>en</c>).</summary>
+    /// <param name="name">A language name or ISO code.</param>
+    /// <returns>The code; null for an undefined or unknown language.</returns>
+    public static string? IsoCode(string? name)
+    {
+        var key = LangKey(name);
+        foreach (var (k, codes) in LangCodes)
+        {
+            if (k == key)
+            {
+                return Array.Find(codes, c => c.Length == 2);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The language a stream title gives away (<c>_title_lang</c> in tiers.py).</summary>
     /// <param name="title">The stream title.</param>
     /// <returns>english, french or null.</returns>

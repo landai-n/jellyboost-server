@@ -43,6 +43,51 @@ public sealed class ReleasesServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Get_SendsGrabsLadder_AsLanguageCodes()
+    {
+        _files.Files = [File(Sts)];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 2);
+        _grab.Ladder = ("French", "english, french, Indonesian, klingon");
+
+        var view = (await Service().GetAsync(_id, default))!;
+
+        Assert.Equal(["fr"], view.DubLanguages);
+        Assert.Equal(["en", "fr", "id"], view.SubLanguages);
+        Assert.Equal("standard", view.Ladder);
+        Assert.Null(view.LadderLanguage);
+    }
+
+    [Fact]
+    public async Task Get_DefaultLadder_WhenGrabDoesNotSay_AndOnlyOneSettingsCallAMinute()
+    {
+        _files.Files = [File(Sts)];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 2);
+        var service = Service();
+
+        var view = (await service.GetAsync(_id, default))!;
+        Assert.Equal(["fr"], view.DubLanguages);
+        Assert.Equal(["en", "fr"], view.SubLanguages);
+
+        _grab.Ladder = ("french", "english, french, indonesian");
+        await service.GetAsync(_id, default);
+        Assert.Single(_grab.Requests, r => r.Path == "/settings");
+    }
+
+    [Fact]
+    public async Task Get_DubLadder_NamesTheDubLanguage()
+    {
+        _files.Files = [File(Sts)];
+        _grab.AddMovie(5, 603, "A", path: Sts, tier: 2, language: "spanish");
+        _grab.Ladder = ("french, spanish", "english");
+
+        var view = (await Service().GetAsync(_id, default))!;
+
+        Assert.Equal("es", view.Ladder);
+        Assert.Equal("es", view.LadderLanguage);
+        Assert.Equal(["fr", "es"], view.DubLanguages);
+    }
+
+    [Fact]
     public async Task Get_FrenchLadder_AndUnknownTier()
     {
         _files.Files = [File(Sts)];
@@ -53,6 +98,7 @@ public sealed class ReleasesServiceTests : IDisposable
         var view = (await Service().GetAsync(_id, default))!;
 
         Assert.Equal("french", view.Ladder);
+        Assert.Equal("fr", view.LadderLanguage);
         Assert.Equal(1, view.Summary.Unknown);
         Assert.Empty(view.BetterTiers);
         Assert.False(view.Summary.CanImprove);

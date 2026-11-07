@@ -29,16 +29,19 @@ public sealed class ReleasesService
     /// <summary>The most items listed in a response.</summary>
     public const int MaxItems = 200;
 
+    private static readonly TimeSpan LadderTtl = TimeSpan.FromMinutes(1);
+
     private readonly IReleasesClient _client;
     private readonly IReleasesFileSource _files;
     private readonly IGrabClient _grab;
     private readonly ILocalTierSource? _local;
     private readonly IReleasesPreparation? _preparation;
+    private (ReleasesLadder Ladder, DateTimeOffset At)? _ladder;
 
     /// <summary>Initializes a new instance of the <see cref="ReleasesService"/> class.</summary>
     /// <param name="client">The jellyboost-grab client, in the terms of this feature.</param>
     /// <param name="files">The file source.</param>
-    /// <param name="grab">The jellyboost-grab client (only asked whether it is configured).</param>
+    /// <param name="grab">The jellyboost-grab client (asked whether it is configured, and for its ladder).</param>
     /// <param name="local">Works out the tier of a file jellyboost-grab does not report; without it such a file has no tier.</param>
     /// <param name="preparation">Restores the files of a title on the archive disk before its search starts; without it the search goes to jellyboost-grab as it is.</param>
     public ReleasesService(
@@ -69,8 +72,8 @@ public sealed class ReleasesService
             return null;
         }
 
-        var (items, _) = await LookupAsync(files, ct).ConfigureAwait(false);
-        return Build(itemId, files, items, _preparation?.Get(itemId));
+        var (items, _, ladder) = await LookupAsync(files, ct).ConfigureAwait(false);
+        return Build(itemId, files, items, _preparation?.Get(itemId), ladder);
     }
 
     /// <summary>
@@ -98,12 +101,12 @@ public sealed class ReleasesService
 
         if (_preparation?.Get(itemId) is { } pending)
         {
-            var (waiting, _) = await LookupAsync(files, ct).ConfigureAwait(false);
-            return (ReleasesSearchOutcome.Started, new JellyboostReleasesSearchResult { AlreadyRunning = 1, Item = Build(itemId, files, waiting, pending) });
+            var (waiting, _, waitingLadder) = await LookupAsync(files, ct).ConfigureAwait(false);
+            return (ReleasesSearchOutcome.Started, new JellyboostReleasesSearchResult { AlreadyRunning = 1, Item = Build(itemId, files, waiting, pending, waitingLadder) });
         }
 
-        var (items, _) = await LookupAsync(files, ct).ConfigureAwait(false);
-        var view = Build(itemId, files, items, null);
+        var (items, _, ladder) = await LookupAsync(files, ct).ConfigureAwait(false);
+        var view = Build(itemId, files, items, null, ladder);
         if (items.Count > 0 && !view.Summary.CanImprove && view.Summary.Unknown == 0)
         {
             return (ReleasesSearchOutcome.AlreadyBest, new JellyboostReleasesSearchResult { Item = view });
@@ -118,12 +121,12 @@ public sealed class ReleasesService
                 {
                     Started = created ? 1 : 0,
                     AlreadyRunning = created ? 0 : 1,
-                    Item = Build(itemId, files, items, _preparation.Get(itemId)),
+                    Item = Build(itemId, files, items, _preparation.Get(itemId), ladder),
                 });
         }
 
         var summary = await _client.StartSearchesAsync(files.Select(f => f.StsPath).Take(MaxFiles).ToArray(), ct).ConfigureAwait(false);
-        var after = (await LookupAsync(files, ct).ConfigureAwait(false)).Items;
+        var (after, _, afterLadder) = await LookupAsync(files, ct).ConfigureAwait(false);
         return (
             ReleasesSearchOutcome.Started,
             new JellyboostReleasesSearchResult
@@ -131,7 +134,7 @@ public sealed class ReleasesService
                 Started = summary.Started,
                 AlreadyRunning = summary.AlreadyRunning,
                 NothingBetter = summary.NothingBetter,
-                Item = Build(itemId, files, after, null),
+                Item = Build(itemId, files, after, null, afterLadder),
             });
     }
 
@@ -155,7 +158,7 @@ public sealed class ReleasesService
             cancelled++;
         }
 
-        var (_, live) = await LookupAsync(files, ct).ConfigureAwait(false);
+        var (_, live, _) = await LookupAsync(files, ct).ConfigureAwait(false);
         foreach (var walk in live.Select(i => i.Walk).Where(w => w is { IsActive: true }).DistinctBy(w => w!.Id))
         {
             if (await _client.CancelWalkAsync(walk!.Id, ct).ConfigureAwait(false))
@@ -200,7 +203,7 @@ public sealed class ReleasesService
     /// The tier of each file: what jellyboost-grab reports now (live); for a file it does not report, the snapshot taken when the
     /// file was archived, or else what Jellyboost works out from the tracks of the file in the library database (measured).
     /// </summary>
-    private async Task<(List<TierEntry> Items, List<ReleasesItem> Live)> LookupAsync(IReadOnlyList<ReleasesFile> files, CancellationToken ct)
+    private async Task<(List<TierEntry> Items, List<ReleasesItem> Live, ReleasesLadder Ladder)> LookupAsync(IReadOnlyList<ReleasesFile> files, CancellationToken ct)
     {
         IReadOnlyList<ReleasesItem> live = files.Count == 0
             ? []
@@ -242,7 +245,36 @@ public sealed class ReleasesService
             }
         }
 
-        return (entries, live.ToList());
+        // grab's tiers follow its dashboard's languages; the snapshot and measured ones the default ladder
+        var ladder = live.Count == 0 ? ReleasesLadder.Default : await LadderAsync(ct).ConfigureAwait(false);
+        return (entries, live.ToList(), ladder);
+    }
+
+    /// <summary>grab's ladder, read at most once a minute; the last one read (else the default) when grab does not say.</summary>
+    private async Task<ReleasesLadder> LadderAsync(CancellationToken ct)
+    {
+        var cached = _ladder;
+        if (cached is not null && DateTimeOffset.UtcNow - cached.Value.At < LadderTtl)
+        {
+            return cached.Value.Ladder;
+        }
+
+        var ladder = cached?.Ladder ?? ReleasesLadder.Default;
+        try
+        {
+            var settings = await _grab.ForwardAsync(HttpMethod.Get, "settings", null, ct).ConfigureAwait(false);
+            if (settings.Status == 200 && ReleasesLadder.Parse(settings.Body) is { } read)
+            {
+                ladder = read;
+            }
+        }
+        catch (GrabException)
+        {
+            // grab answered the lookup a moment ago; keep the ladder known so far
+        }
+
+        _ladder = (ladder, DateTimeOffset.UtcNow);
+        return ladder;
     }
 
     private static ReleasesItem FromSnapshot(GrabTier tier, string kind) => new()
@@ -256,8 +288,9 @@ public sealed class ReleasesService
         EffectiveTier = tier.Tier,
     };
 
-    private static JellyboostReleasesItem Build(Guid itemId, IReadOnlyList<ReleasesFile> files, List<TierEntry> entries, PreparationState? preparing)
+    private static JellyboostReleasesItem Build(Guid itemId, IReadOnlyList<ReleasesFile> files, List<TierEntry> entries, PreparationState? preparing, ReleasesLadder ladder)
     {
+        var dubOriginal = entries.Select(e => ladder.DubOriginal(e.Item.OriginalLanguage)).FirstOrDefault(c => c is not null);
         var tiered = entries.Where(e => e.Item.EffectiveTier is not null).ToList();
         var worst = tiered.Count == 0 ? (int?)null : tiered.Max(e => e.Item.EffectiveTier!.Value);
         var active = entries.Select(e => e.Item.Walk).Where(w => w is { IsActive: true }).DistinctBy(w => w!.Id).Count();
@@ -268,7 +301,10 @@ public sealed class ReleasesService
             ArchivedCount = files.Count(f => f.Archived),
             Source = entries.Count == 0 ? "none" : entries.Any(e => e.Source == TierSource.Live) ? "live" : entries.Any(e => e.Source == TierSource.Snapshot) ? "snapshot" : "measured",
             Preparing = preparing is null ? null : new JellyboostReleasesPreparing { Phase = preparing.Phase, Files = files.Count, FilesReady = files.Count(f => !f.Archived) },
-            Ladder = entries.Any(e => IsFrench(e.Item.OriginalLanguage)) ? "french" : "standard",
+            Ladder = dubOriginal is null ? "standard" : dubOriginal == "fr" ? "french" : dubOriginal,
+            LadderLanguage = dubOriginal,
+            DubLanguages = [.. ladder.Dubs],
+            SubLanguages = [.. ladder.Subs],
             BetterTiers = worst is > 1 ? Enumerable.Range(1, worst.Value - 1).ToArray() : [],
             Summary = new JellyboostReleasesSummary
             {
@@ -293,9 +329,6 @@ public sealed class ReleasesService
             }).ToArray(),
         };
     }
-
-    private static bool IsFrench(string? language)
-        => language?.Trim().ToLowerInvariant() is "french" or "fr" or "fre" or "fra" or "français" or "francais";
 
     private enum TierSource
     {

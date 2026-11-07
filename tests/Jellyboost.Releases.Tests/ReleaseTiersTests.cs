@@ -187,4 +187,16 @@ public sealed class ReleaseTiersTests
         Assert.Equal("T3", ReleaseTiers.Label(3));
         Assert.Equal("below floor", ReleaseTiers.Label(ReleaseTiers.Floor));
     }
+
+    [Theory]
+    [InlineData("English", "en")]
+    [InlineData("ind", "id")]
+    [InlineData("indonesian", "id")]
+    [InlineData("français", "fr")]
+    [InlineData("Portuguese (Brazil)", "pt")]
+    [InlineData("klingon", null)]
+    [InlineData("und", null)]
+    [InlineData(null, null)]
+    public void IsoCode(string? name, string? expected)
+        => Assert.Equal(expected, ReleaseTiers.IsoCode(name));
 }
