@@ -90,16 +90,28 @@ public class ReleasesClientTests
     }
 
     [Fact]
-    public async Task StartSearches_OnePathAlwaysSearches_ForTheUpgradeAndDownloads()
+    public async Task StartSearches_OnePathAlwaysAsks_AnUpgradeNeverADownload()
+    {
+        var fake = new FakeGrab();
+        fake.AddMovie(5, 603, "The A", path: A, tier: 2);
+
+        var summary = await Make.Client(fake).StartSearchesAsync([A], default);
+
+        Assert.Equal((1, 0, 0), (summary.Started, summary.AlreadyRunning, summary.NothingBetter));
+        var ask = Assert.Single(fake.Requests, r => r.Path == "/titles/5/upgrade");
+        Assert.Equal("{}", ask.Body);
+        Assert.DoesNotContain(fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task StartSearches_GrabAnsweringNothingBelowTier1_IsNothingBetter()
     {
         var fake = new FakeGrab();
         fake.AddMovie(5, 603, "The A", path: A, tier: 1);
 
         var summary = await Make.Client(fake).StartSearchesAsync([A], default);
 
-        Assert.Equal((1, 0, 0), (summary.Started, summary.AlreadyRunning, summary.NothingBetter));
-        var search = Assert.Single(fake.Requests, r => r.Path == "/titles/5/search");
-        Assert.Equal("""{"download":true}""", search.Body);
+        Assert.Equal((0, 0, 1), (summary.Started, summary.AlreadyRunning, summary.NothingBetter));
     }
 
     [Fact]
@@ -109,12 +121,12 @@ public class ReleasesClientTests
         fake.AddMovie(5, 603, "The A", path: A, tier: 4);
         fake.AddMovie(6, 604, "The B", path: "/media/movies/B/B.mkv", tier: 4);
         fake.Downloads.Add(Make.Upgrade(9, 5));
-        fake.SearchOutcome = "nothing-better";
+        fake.UpgradeItems = 0;
 
         var summary = await Make.Client(fake).StartSearchesAsync([A, "/media/movies/B/B.mkv"], default);
 
         Assert.Equal((0, 1, 1), (summary.Started, summary.AlreadyRunning, summary.NothingBetter));
-        Assert.Equal("/titles/6/search", Assert.Single(fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal)).Path);
+        Assert.Equal("/titles/6/upgrade", Assert.Single(fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal)).Path);
     }
 
     [Fact]
@@ -127,9 +139,10 @@ public class ReleasesClientTests
 
         var summary = await Make.Client(fake).StartSearchesAsync(files.Select(f => $"/media/series/Show/{f}.mkv").ToList(), default);
 
-        var bodies = fake.Requests.Where(r => r.Path == "/titles/3/search").Select(r => r.Body).ToList();
+        var bodies = fake.Requests.Where(r => r.Path == "/titles/3/upgrade").Select(r => r.Body).ToList();
         Assert.Equal(2, summary.Started);
-        Assert.Equal(["{\"season\":1,\"download\":true}", "{\"season\":2,\"episode\":1,\"download\":true}"], bodies);
+        Assert.Equal(["{\"season\":1}", "{\"season\":2,\"episode\":1}"], bodies);
+        Assert.DoesNotContain(fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
     }
 
     [Fact]

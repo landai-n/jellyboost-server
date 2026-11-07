@@ -46,6 +46,9 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
     /// <summary>Gets or sets the outcome of every search.</summary>
     public string SearchOutcome { get; set; } = "downloading";
 
+    /// <summary>Gets or sets how many items <c>POST /titles/{id}/upgrade</c> asks; null: those of the title (season, episode) below tier 1.</summary>
+    public int? UpgradeItems { get; set; }
+
     /// <summary>Gets or sets an answer for <c>POST /lookup</c> computed from the paths; by default the files are found by path.</summary>
     public Func<IReadOnlyList<string>, IEnumerable<GrabLookupItem>>? LookupFor { get; set; }
 
@@ -192,6 +195,32 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
                         new JsonObject { ["key"] = "subLanguages", ["group"] = "languages", ["type"] = "text", ["value"] = ladder.Subs },
                         new JsonObject { ["key"] = "maxDownloads", ["group"] = "downloads", ["type"] = "int", ["value"] = 3 }),
                 });
+            case ("POST", ["titles", _, "upgrade"]):
+                if (Title(1) is not { } t7)
+                {
+                    return NotFound();
+                }
+
+                var season = json?["season"]?.GetValue<int>();
+                var episode = json?["episode"]?.GetValue<int>();
+                var asked = UpgradeItems ?? (t7.Kind == "movie"
+                    ? Files.GetValueOrDefault(t7.Id, []).Count(f => f.State == "current" && f.Tier > 1)
+                    : t7.Episodes.Items.Count(e => e.File is { Tier: > 1 } && (season is null || e.Season == season) && (episode is null || e.Episode == episode)));
+                if (asked == 0)
+                {
+                    return Reply(HttpStatusCode.Conflict, new JsonObject { ["error"] = "nothing below tier 1" });
+                }
+
+                t7.UpgradeRequested += asked;
+                return Reply(HttpStatusCode.OK, new JsonObject { ["items"] = asked });
+            case ("DELETE", ["titles", _, "upgrade"]):
+                if (Title(1) is not { } t6)
+                {
+                    return NotFound();
+                }
+
+                t6.UpgradeRequested = 0;
+                return Reply(HttpStatusCode.OK, new JsonObject { ["ok"] = true });
             case ("POST", ["lookup"]):
                 return Lookup(json!);
             case ("DELETE", ["files", _]):

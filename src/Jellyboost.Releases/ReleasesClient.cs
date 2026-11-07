@@ -18,17 +18,22 @@ public interface IReleasesClient
     Task<IReadOnlyList<ReleasesItem>> LookupAsync(IReadOnlyList<string> paths, CancellationToken ct);
 
     /// <summary>
-    /// Searches for a better version of the files at Jellyfin paths and starts the download of the pick (<c>POST /titles/{id}/search</c>
-    /// with <c>download</c>). One path always searches; several search those not at the best tier. A single episode is searched alone,
-    /// several episodes of a season as a season.
+    /// Asks jellyboost-grab for a better version of the files at Jellyfin paths (<c>POST /titles/{id}/upgrade</c>): each item below
+    /// tier 1 is searched at grab's next tick, replaced only by a release expected better (a season stays one release), else given a
+    /// missing dub or subtitles. One path always asks; several ask for those not at the best tier. A single episode is asked alone,
+    /// several episodes of a season as a season. (A manual search with download, which this used, took a season of present episodes
+    /// for missing ones and downloaded whole packs only to reject them.)
     /// </summary>
     /// <param name="paths">Library (STS) paths; never an archive path.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>What the searches did.</returns>
     Task<ReleasesSearchSummary> StartSearchesAsync(IReadOnlyList<string> paths, CancellationToken ct);
 
-    /// <summary>Cancels a search that is downloading (<c>DELETE /downloads/{id}</c>); the current file is kept.</summary>
-    /// <param name="walkId">The walk id, which is the download id.</param>
+    /// <summary>
+    /// Cancels a search: one that is downloading (<c>DELETE /downloads/{id}</c>), or one asked for and not downloading yet
+    /// (a negative walk id, minus the title id: <c>DELETE /titles/{id}/upgrade</c>). The current file is kept.
+    /// </summary>
+    /// <param name="walkId">The walk id: the download id, or minus the title id.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>False when no such download is running.</returns>
     Task<bool> CancelWalkAsync(int walkId, CancellationToken ct);
@@ -109,7 +114,7 @@ public sealed class GrabReleasesClient : IReleasesClient
             if (title is not { IsSeries: true })
             {
                 searches++;
-                (started, nothing) = Count(await _grab.SearchAsync(byTitle.Key, null, null, true, ct).ConfigureAwait(false), started, nothing);
+                (started, nothing) = Asked(await _grab.RequestUpgradeAsync(byTitle.Key, null, null, ct).ConfigureAwait(false), started, nothing);
                 continue;
             }
 
@@ -122,7 +127,7 @@ public sealed class GrabReleasesClient : IReleasesClient
                 }
 
                 var episode = season.Count() == 1 && season.First().EpisodeId is { } id && numbers.TryGetValue(id, out var only) ? only.Episode : (int?)null;
-                (started, nothing) = Count(await _grab.SearchAsync(byTitle.Key, season.Key, episode, true, ct).ConfigureAwait(false), started, nothing);
+                (started, nothing) = Asked(await _grab.RequestUpgradeAsync(byTitle.Key, season.Key, episode, ct).ConfigureAwait(false), started, nothing);
             }
         }
 
@@ -130,7 +135,8 @@ public sealed class GrabReleasesClient : IReleasesClient
     }
 
     /// <inheritdoc />
-    public Task<bool> CancelWalkAsync(int walkId, CancellationToken ct) => _grab.CancelDownloadAsync(walkId, false, ct);
+    public Task<bool> CancelWalkAsync(int walkId, CancellationToken ct)
+        => walkId < 0 ? _grab.CancelUpgradeAsync(-walkId, ct) : _grab.CancelDownloadAsync(walkId, false, ct);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ReleasesRevert>> RevertAsync(IReadOnlyList<string> paths, string? kind, string? user, CancellationToken ct)
@@ -168,8 +174,10 @@ public sealed class GrabReleasesClient : IReleasesClient
         return replaced.OrderByDescending(f => f.Id).FirstOrDefault();
     }
 
-    private static (int Started, int Nothing) Count(GrabSearch search, int started, int nothing)
-        => search.Started ? (started + 1, nothing) : (started, nothing + 1);
+    // an upgrade asked for at least one item counts as started: grab searches it at its next tick (the panel follows it as
+    // a search running); none below tier 1 counts as nothing better
+    private static (int Started, int Nothing) Asked(int items, int started, int nothing)
+        => items > 0 ? (started + 1, nothing) : (started, nothing + 1);
 
     private static GrabDownload? Running(IReadOnlyList<GrabDownload> downloads, GrabLookupItem item)
         => downloads.FirstOrDefault(d => d.TitleId == item.TitleId && (d.EpisodeIds.Count == 0 || item.EpisodeId is null || d.EpisodeIds.Contains(item.EpisodeId.Value)));
@@ -192,9 +200,20 @@ public sealed class GrabReleasesClient : IReleasesClient
             OriginalLanguage = title?.OriginalLanguage,
             Tier = file.Tier,
             EffectiveTier = file.EffectiveTier ?? file.Tier,
-            Walk = running is null ? null : WalkOf(running, file.Tier),
+            Walk = running is not null ? WalkOf(running, file.Tier) : title is { UpgradeRequested: > 0 } ? Asked(title, file.Tier) : null,
         };
     }
+
+    // a better version asked for and nothing downloading for it yet: grab searches, or adds a dub or subtitles; it runs
+    // until grab settles the request, so the panel keeps looking (a series: any of its episodes asked)
+    private static ReleasesWalk Asked(GrabTitle title, int? tier) => new()
+    {
+        Id = -title.Id,
+        Status = "searching",
+        StartTier = tier,
+        CurrentTier = tier,
+        Message = "searching",
+    };
 
     private static ReleasesWalk WalkOf(GrabDownload d, int? tier) => new()
     {

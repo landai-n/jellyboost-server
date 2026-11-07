@@ -147,6 +147,10 @@ public class GrabTitleSummary
     [JsonPropertyName("tierLabel")]
     public string? TierLabel { get; set; }
 
+    /// <summary>Gets or sets how many of the title's items have a better version asked for and not settled yet (the search, then any dub or subtitle step).</summary>
+    [JsonPropertyName("upgradeRequested")]
+    public int UpgradeRequested { get; set; }
+
     /// <summary>Gets or sets the episodes: counts, or the list on a full title.</summary>
     [JsonPropertyName("episodes")]
     public GrabEpisodes Episodes { get; set; } = new();

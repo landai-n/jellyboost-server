@@ -77,6 +77,24 @@ public interface IGrabClient
     /// <returns>False when jellyboost-grab does not know the title.</returns>
     Task<bool> RescanAsync(int titleId, CancellationToken ct);
 
+    /// <summary>
+    /// Asks for a better version of a title's files, of one season or one episode (<c>POST /titles/{id}/upgrade</c>): each item
+    /// below tier 1 is searched at grab's next tick and replaced only by a release expected better (a season stays one release),
+    /// else gets a missing dub or subtitles. Never a download of what is already there.
+    /// </summary>
+    /// <param name="titleId">The title id.</param>
+    /// <param name="season">The season; null for the whole title.</param>
+    /// <param name="episode">The episode (with a season).</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The number of items asked; 0 when none is below tier 1.</returns>
+    Task<int> RequestUpgradeAsync(int titleId, int? season, int? episode, CancellationToken ct);
+
+    /// <summary>Withdraws the better version asked for a title (<c>DELETE /titles/{id}/upgrade</c>); what runs for it stops.</summary>
+    /// <param name="titleId">The title id.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>False when jellyboost-grab does not know the title.</returns>
+    Task<bool> CancelUpgradeAsync(int titleId, CancellationToken ct);
+
     /// <summary>Looks up the files at Jellyfin paths (<c>POST /lookup</c>).</summary>
     /// <param name="paths">Library (STS) paths; an archive path is refused.</param>
     /// <param name="ct">The cancellation token.</param>
@@ -261,6 +279,35 @@ public sealed class GrabClient : IGrabClient
     /// <inheritdoc />
     public Task<bool> RescanAsync(int titleId, CancellationToken ct)
         => OkOrGoneAsync(HttpMethod.Post, $"titles/{Num(titleId)}/rescan", Slow, ct);
+
+    /// <inheritdoc />
+    public async Task<int> RequestUpgradeAsync(int titleId, int? season, int? episode, CancellationToken ct)
+    {
+        var body = new JsonObject();
+        if (season is not null)
+        {
+            body["season"] = season;
+        }
+
+        if (episode is not null)
+        {
+            body["episode"] = episode;
+        }
+
+        try
+        {
+            var node = await RequireAsync<JsonObject>(HttpMethod.Post, $"titles/{Num(titleId)}/upgrade", body, Quick, ct).ConfigureAwait(false);
+            return node["items"]?.GetValue<int>() ?? 0;
+        }
+        catch (GrabException e) when (e.Failure == GrabFailure.Conflict)
+        {
+            return 0; // nothing below tier 1
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> CancelUpgradeAsync(int titleId, CancellationToken ct)
+        => OkOrGoneAsync(HttpMethod.Delete, $"titles/{Num(titleId)}/upgrade", Quick, ct);
 
     /// <inheritdoc />
     public Task<IReadOnlyList<GrabLookupItem>> LookupAsync(IReadOnlyList<string> paths, CancellationToken ct)

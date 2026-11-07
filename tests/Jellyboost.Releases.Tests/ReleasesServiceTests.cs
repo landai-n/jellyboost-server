@@ -88,6 +88,25 @@ public sealed class ReleasesServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Get_AnUpgradeAskedAndNotDownloading_IsASearchRunning_AndStopWithdrawsIt()
+    {
+        // "Find a better version": grab searches at its next tick, then may add subtitles; nothing downloads meanwhile
+        _files.Files = [File(Sts)];
+        var movie = _grab.AddMovie(5, 603, "A", path: Sts, tier: 2);
+        movie.UpgradeRequested = 1;
+
+        var view = (await Service().GetAsync(_id, default))!;
+
+        var walk = Assert.Single(view.Items).Walk!;
+        Assert.Equal(("searching", true), (walk.Status, walk.Active));
+        Assert.Equal(1, view.Summary.ActiveWalks);
+
+        Assert.Equal(1, await Service().CancelAsync(_id, default));
+        Assert.Single(_grab.Requests, r => r.Route == "DELETE /titles/5/upgrade");
+        Assert.Null(Assert.Single((await Service().GetAsync(_id, default))!.Items).Walk);
+    }
+
+    [Fact]
     public async Task Get_FrenchLadder_AndUnknownTier()
     {
         _files.Files = [File(Sts)];
@@ -158,9 +177,9 @@ public sealed class ReleasesServiceTests : IDisposable
 
         Assert.Equal(ReleasesSearchOutcome.Started, outcome);
         Assert.Equal((1, 1), (result!.Started, result.AlreadyRunning));
-        Assert.Equal(1, result.Item.Summary.ActiveWalks);
-        var search = Assert.Single(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
-        Assert.Equal("/titles/5/search", search.Path);
+        Assert.Equal(2, result.Item.Summary.ActiveWalks); // B downloading, A asked: searched at grab's next tick
+        var ask = Assert.Single(_grab.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
+        Assert.Equal("/titles/5/upgrade", ask.Path);
         Assert.DoesNotContain(_grab.Requests, r => r.Body.Contains("lts", StringComparison.Ordinal));
     }
 
@@ -169,7 +188,7 @@ public sealed class ReleasesServiceTests : IDisposable
     {
         _files.Files = [File(Sts)];
         _grab.AddMovie(5, 603, "A", path: Sts, tier: 4);
-        _grab.SearchOutcome = "nothing-better";
+        _grab.UpgradeItems = 0; // grab: nothing below tier 1 (the best that exists without a dub)
 
         var (_, result) = (await Service().SearchAsync(_id, default))!.Value;
 
@@ -185,7 +204,7 @@ public sealed class ReleasesServiceTests : IDisposable
         var (outcome, _) = (await Service().SearchAsync(_id, default))!.Value;
 
         Assert.Equal(ReleasesSearchOutcome.AlreadyBest, outcome);
-        Assert.DoesNotContain(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+        Assert.DoesNotContain(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal) || r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -306,7 +325,7 @@ public sealed class ReleasesServiceTests : IDisposable
         Assert.Equal((2, 1), (result.Item.Preparing.Files, result.Item.Preparing.FilesReady));
         Assert.Equal("measured", result.Item.Source);
         Assert.Equal([(_id, user)], prep.Begun);
-        Assert.DoesNotContain(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+        Assert.DoesNotContain(_grab.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal) || r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
     }
 
     [Fact]
