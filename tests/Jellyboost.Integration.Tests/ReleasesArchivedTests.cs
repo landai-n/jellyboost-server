@@ -415,7 +415,8 @@ public sealed partial class ReleasesEndpointTests
         second.Fake.AddMovie(5, 9100, "Restart", path: file, tier: 4);
         await UntilAsync(() => second.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start after the restart");
         Assert.All(second.Fake.Requests, r => Assert.DoesNotContain(second.Lts, r.Body, StringComparison.Ordinal));
-        Assert.Equal(0, second.Services.GetRequiredService<JellyboostDatabase>().CreateContext().ReleasesPendingSearches.Count());
+        // the row is dropped once the search has started, which can be just after jellyboost-grab sees it
+        await UntilAsync(() => second.Services.GetRequiredService<JellyboostDatabase>().CreateContext().ReleasesPendingSearches.Count() == 0, "the pending search to be dropped");
     }
 
     private static async Task<JsonElement> ReadAsync(HttpClient client, Guid id)
