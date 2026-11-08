@@ -289,6 +289,9 @@ jobs:
             web=./web
           build-args: |
             JELLYFIN_VERSION=${{ steps.refs.outputs.jellyfin_version }}
+          # signs the Intel downloads in the Dockerfile (anonymous ones get throttled); not part of the layer cache key
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
           platforms: linux/amd64
           load: true
           tags: jellyboost-server:ci
@@ -393,6 +396,9 @@ jobs:
             web=./web
           build-args: |
             JELLYFIN_VERSION=${{ steps.refs.outputs.jellyfin_version }}
+          # signs the Intel downloads in the Dockerfile (anonymous ones get throttled); not part of the layer cache key
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
