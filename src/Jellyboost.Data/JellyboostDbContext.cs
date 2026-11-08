@@ -85,6 +85,9 @@ public class JellyboostDbContext : DbContext
     /// <summary>Gets the images of items in other languages than their library's (<see cref="ItemLanguageImage"/>).</summary>
     public DbSet<ItemLanguageImage> ItemLanguageImages => Set<ItemLanguageImage>();
 
+    /// <summary>Gets the line counts of embedded text subtitles.</summary>
+    public DbSet<SubtitleLineCount> SubtitleLineCounts => Set<SubtitleLineCount>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

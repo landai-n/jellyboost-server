@@ -464,6 +464,11 @@ namespace Emby.Server.Implementations.Library
 
                 SetDefaultAudioStreamIndex(source, userData, user, allowRememberingSelection);
                 SetDefaultSubtitleStreamIndex(source, userData, user, allowRememberingSelection);
+
+                // JELLYBOOST: forced subtitles on when the person understands the audio, full ones in their language when not
+                var remembered = allowRememberingSelection && user.RememberSubtitleSelections && user.SubtitleMode != SubtitlePlaybackMode.None
+                    && userData?.SubtitleStreamIndex is { } saved && saved == source.DefaultSubtitleStreamIndex;
+                Jellyboost.Abstractions.TrackChoiceGate.Apply(user.Id, item?.Id ?? Guid.Empty, source, remembered);
             }
             else if (mediaType == MediaType.Audio)
             {

@@ -622,6 +622,28 @@ namespace Jellyboost.Data.Migrations
                     b.ToTable("StorageTier", (string)null);
                 });
 
+            modelBuilder.Entity("Jellyboost.Data.Entities.SubtitleLineCount", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("StreamIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CountedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FileModified")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Lines")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ItemId", "StreamIndex");
+
+                    b.ToTable("SubtitleLineCounts", (string)null);
+                });
+
             modelBuilder.Entity("Jellyboost.Data.Entities.UserLanguage", b =>
                 {
                     b.Property<Guid>("UserId")

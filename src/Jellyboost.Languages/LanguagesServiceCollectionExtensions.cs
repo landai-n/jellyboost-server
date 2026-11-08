@@ -2,6 +2,7 @@ using Jellyboost.Abstractions;
 using Jellyboost.Data;
 using Jellyboost.Languages.Api;
 using Jellyboost.Languages.Images;
+using Jellyboost.Languages.Playback;
 using Jellyboost.Languages.Tmdb;
 using Jellyfin.Database.Implementations;
 using MediaBrowser.Controller.Dto;
@@ -48,6 +49,9 @@ public static class LanguagesServiceCollectionExtensions
         services.TryAddSingleton<LanguageImageFetcher>();
         services.TryAddSingleton<LanguageImageTags>();
         services.AddHostedService<LanguageImageService>();
+        services.TryAddSingleton<SubtitleLines>(); // the starting subtitle of every playback (src/Jellyboost.Languages/Playback)
+        services.TryAddSingleton<TrackChoice>();
+        services.AddHostedService<TrackChoiceService>();
 
         var version = typeof(LanguagesServiceCollectionExtensions).Assembly.GetName().Version?.ToString() ?? "1";
         services.AddHttpClient(TmdbTranslationClient.HttpClientName, c =>
