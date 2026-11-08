@@ -269,7 +269,7 @@ public sealed class LocalTierSource : ILocalTierSource
 
         var tracks = new TierStreams(
             streams.Where(s => s.Type == MediaStreamType.Audio).Select(s => ReleaseTiers.StreamLang(s.Language, s.Title)).ToList(),
-            streams.Where(s => s.Type == MediaStreamType.Subtitle).Select(s => ReleaseTiers.StreamLang(s.Language, s.Title)).ToList());
+            streams.Where(s => s.Type == MediaStreamType.Subtitle && !ReleaseTiers.IsForced(s.IsForced, s.Title)).Select(s => ReleaseTiers.StreamLang(s.Language, s.Title)).ToList());
         var original = await _languages.GetAsync(file, ct).ConfigureAwait(false);
         var tier = ReleaseTiers.Measure(tracks, original);
         var dub = tier.FrAudio ? ReleaseTiers.DubYes : ReleaseTiers.DubUnknown;

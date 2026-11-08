@@ -110,6 +110,7 @@ public static class ReleaseTiers
 
     private static readonly Regex EnglishTitle = new(@"\beng?\b", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+    private static readonly Regex ForcedTitle = new(@"forc", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     private static readonly Regex FrenchTitle = new(@"\b(vff|vfq|vf|vostfr|fr)\b", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>Canonical key for a language name or code (<c>English</c>, <c>eng</c>, <c>en</c> all give <c>english</c>).</summary>
@@ -187,6 +188,15 @@ public static class ReleaseTiers
         var lang = LangKey(language);
         return lang == "und" ? TitleLang(title) ?? "und" : lang;
     }
+
+    /// <summary>
+    /// Whether a subtitle is forced: flagged so, or titled so ("FR Forced", "Forcés"). A forced subtitle carries only the
+    /// foreign lines, so it does not give the file subtitles in its language (as jellyboost-grab and its align worker count them).
+    /// </summary>
+    /// <param name="isForced">The stream's forced flag.</param>
+    /// <param name="title">The stream title.</param>
+    /// <returns>Whether it is forced.</returns>
+    public static bool IsForced(bool isForced, string? title) => isForced || (title is not null && ForcedTitle.IsMatch(title));
 
     /// <summary>Whether a language is French (the original language that selects the French ladder).</summary>
     /// <param name="originalLanguage">The original language as the arr says it.</param>

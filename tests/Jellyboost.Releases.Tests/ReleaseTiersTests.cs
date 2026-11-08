@@ -180,6 +180,15 @@ public sealed class ReleaseTiersTests
         Assert.Equal("japanese", ReleaseTiers.StreamLang("jpn", "English"));
     }
 
+    [Theory]
+    [InlineData(true, null, true)] // The Substance: the English subtitle is flagged forced
+    [InlineData(false, "FR Forced : SRT", true)]
+    [InlineData(false, "Forcés", true)]
+    [InlineData(false, "ENG Full : SRT", false)]
+    [InlineData(false, null, false)]
+    public void IsForced_FlagOrTitle(bool flag, string? title, bool expected)
+        => Assert.Equal(expected, ReleaseTiers.IsForced(flag, title));
+
     [Fact]
     public void Label()
     {
