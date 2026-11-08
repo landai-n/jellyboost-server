@@ -290,6 +290,26 @@ public sealed class GrabTitle : GrabTitleSummary
     /// <summary>Gets or sets the active downloads of the title.</summary>
     [JsonPropertyName("downloads")]
     public List<GrabDownload> Downloads { get; set; } = [];
+
+    /// <summary>Gets or sets when each item is searched next, and whether a better version is asked for it.</summary>
+    [JsonPropertyName("schedule")]
+    public List<GrabScheduleItem> Schedule { get; set; } = [];
+}
+
+/// <summary>One item of a title's schedule: <c>Title.schedule[]</c>.</summary>
+public sealed class GrabScheduleItem
+{
+    /// <summary>Gets or sets the season; -1 for a movie.</summary>
+    [JsonPropertyName("season")]
+    public int Season { get; set; }
+
+    /// <summary>Gets or sets the episode; -1 for a movie.</summary>
+    [JsonPropertyName("episode")]
+    public int Episode { get; set; }
+
+    /// <summary>Gets or sets when a better version was asked for and not settled yet; null = none asked.</summary>
+    [JsonPropertyName("upgradeRequestedAt")]
+    public string? UpgradeRequestedAt { get; set; }
 }
 
 /// <summary>A download: <c>Download</c>.</summary>

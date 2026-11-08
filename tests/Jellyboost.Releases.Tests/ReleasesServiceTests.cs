@@ -93,7 +93,7 @@ public sealed class ReleasesServiceTests : IDisposable
         // "Find a better version": grab searches at its next tick, then may add subtitles; nothing downloads meanwhile
         _files.Files = [File(Sts)];
         var movie = _grab.AddMovie(5, 603, "A", path: Sts, tier: 2);
-        movie.UpgradeRequested = 1;
+        FakeGrab.Ask(movie, -1, -1);
 
         var view = (await Service().GetAsync(_id, default))!;
 
@@ -104,6 +104,25 @@ public sealed class ReleasesServiceTests : IDisposable
         Assert.Equal(1, await Service().CancelAsync(_id, default));
         Assert.Single(_grab.Requests, r => r.Route == "DELETE /titles/5/upgrade");
         Assert.Null(Assert.Single((await Service().GetAsync(_id, default))!.Items).Walk);
+    }
+
+    [Fact]
+    public async Task Get_OnlyTheEpisodeAsked_IsSearching_AndItsDonorShows()
+    {
+        // Carrie: only S01E02 asked; grab downloads a donor for its missing subtitles. S01E01 is not being worked on.
+        var a = File("/media/series/S/S01E01.mkv");
+        var b = File("/media/series/S/S01E02.mkv");
+        _files.Files = [a, b];
+        var show = _grab.AddSeries(3, 77, "S", 1, 2, pathOf: (_, e) => e == 1 ? a.StsPath : b.StsPath);
+        FakeGrab.Ask(show, 1, 2);
+        _grab.Downloads.Add(new GrabDownload { Id = 9, TitleId = 3, EpisodeIds = [3102], Purpose = "donor", State = "downloading", Progress = 45, Title = "S.S01E02.1080p.WEB-CAKES" });
+
+        var items = (await Service().GetAsync(_id, default))!.Items.OrderBy(i => i.Title, StringComparer.Ordinal).ToList();
+
+        Assert.Null(items[0].Walk);
+        var walk = items[1].Walk!;
+        Assert.Equal((-3, "downloading", 45.0), (walk.Id, walk.Status, walk.Progress));
+        Assert.Contains("CAKES", walk.Message, StringComparison.Ordinal);
     }
 
     [Fact]

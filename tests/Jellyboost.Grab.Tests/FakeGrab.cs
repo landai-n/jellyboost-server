@@ -68,6 +68,13 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
 
     public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
+    /// <summary>Asks a better version for one item of <paramref name="title"/> (a movie: season and episode -1), as grab's schedule says.</summary>
+    public static void Ask(GrabTitle title, int season, int episode)
+    {
+        title.Schedule.RemoveAll(s => s.Season == season && s.Episode == episode);
+        title.Schedule.Add(new GrabScheduleItem { Season = season, Episode = episode, UpgradeRequestedAt = "2026-11-08T10:00:00+00:00" });
+    }
+
     public GrabTitle AddMovie(int id, int tmdb, string name, bool wanted = true, string? path = null, int tier = 1, string language = "english")
     {
         var title = new GrabTitle { Id = id, Kind = "movie", TmdbId = tmdb, Name = name, Wanted = wanted, HasFile = path is not null, Available = true, OriginalLanguage = language, Tier = path is null ? null : tier };
@@ -203,15 +210,19 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
 
                 var season = json?["season"]?.GetValue<int>();
                 var episode = json?["episode"]?.GetValue<int>();
-                var asked = UpgradeItems ?? (t7.Kind == "movie"
-                    ? Files.GetValueOrDefault(t7.Id, []).Count(f => f.State == "current" && f.Tier > 1)
-                    : t7.Episodes.Items.Count(e => e.File is { Tier: > 1 } && (season is null || e.Season == season) && (episode is null || e.Episode == episode)));
+                // the items below tier 1, as grab's schedule keys them (a movie: -1, -1)
+                var items = t7.Kind == "movie"
+                    ? Files.GetValueOrDefault(t7.Id, []).Where(f => f.State == "current" && f.Tier > 1).Select(_ => (Season: -1, Episode: -1)).ToList()
+                    : t7.Episodes.Items.Where(e => e.File is { Tier: > 1 } && (season is null || e.Season == season) && (episode is null || e.Episode == episode)).Select(e => (e.Season, e.Episode)).ToList();
+                var asked = UpgradeItems ?? items.Count;
                 if (asked == 0)
                 {
                     return Reply(HttpStatusCode.Conflict, new JsonObject { ["error"] = "nothing below tier 1" });
                 }
 
                 t7.UpgradeRequested += asked;
+                items.ForEach(i => Ask(t7, i.Season, i.Episode));
+
                 return Reply(HttpStatusCode.OK, new JsonObject { ["items"] = asked });
             case ("DELETE", ["titles", _, "upgrade"]):
                 if (Title(1) is not { } t6)
@@ -220,6 +231,7 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
                 }
 
                 t6.UpgradeRequested = 0;
+                t6.Schedule.ForEach(s => s.UpgradeRequestedAt = null);
                 return Reply(HttpStatusCode.OK, new JsonObject { ["ok"] = true });
             case ("POST", ["lookup"]):
                 return Lookup(json!);

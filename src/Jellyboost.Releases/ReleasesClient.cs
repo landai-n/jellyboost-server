@@ -85,7 +85,7 @@ public sealed class GrabReleasesClient : IReleasesClient
             titles[id] = await _grab.GetTitleAsync(id, ct).ConfigureAwait(false);
         }
 
-        var downloads = (await _grab.GetDownloadsAsync(true, null, ct).ConfigureAwait(false)).Where(d => d.Purpose == "upgrade" && d.IsActive).ToList();
+        var downloads = await FollowedDownloadsAsync(ct).ConfigureAwait(false);
         return known.Select(i => ItemOf(i, titles[i.TitleId!.Value], downloads)).ToList();
     }
 
@@ -100,7 +100,7 @@ public sealed class GrabReleasesClient : IReleasesClient
 
         // one path always searches; several only those that can be improved
         var wanted = known.Count == 1 ? known : known.Where(i => i.Tier is null or > 1).ToList();
-        var downloads = (await _grab.GetDownloadsAsync(true, null, ct).ConfigureAwait(false)).Where(d => d.Purpose == "upgrade" && d.IsActive).ToList();
+        var downloads = await FollowedDownloadsAsync(ct).ConfigureAwait(false);
         var already = wanted.Where(i => Running(downloads, i) is not null).ToList();
         var todo = wanted.Except(already).ToList();
 
@@ -200,13 +200,23 @@ public sealed class GrabReleasesClient : IReleasesClient
             OriginalLanguage = title?.OriginalLanguage,
             Tier = file.Tier,
             EffectiveTier = file.EffectiveTier ?? file.Tier,
-            Walk = running is not null ? WalkOf(running, file.Tier) : title is { UpgradeRequested: > 0 } ? Asked(title, file.Tier) : null,
+            Walk = running is not null ? WalkOf(running, file.Tier) : title is not null && IsAsked(title, episode) ? Searching(title, file.Tier) : null,
         };
     }
 
+    // what the panel follows: an upgrade's download, or a donor bringing the file a missing audio or subtitle track
+    private async Task<List<GrabDownload>> FollowedDownloadsAsync(CancellationToken ct)
+        => (await _grab.GetDownloadsAsync(true, null, ct).ConfigureAwait(false))
+            .Where(d => d.Purpose is "upgrade" or "donor" && d.IsActive).ToList();
+
+    // whether a better version is asked for this very item (a series: this episode, not any of the title's)
+    private static bool IsAsked(GrabTitle title, GrabEpisode? episode)
+        => title.Schedule.Any(s => s.UpgradeRequestedAt is not null
+            && (episode is null ? s.Season == -1 : s.Season == episode.Season && s.Episode == episode.Episode));
+
     // a better version asked for and nothing downloading for it yet: grab searches, or adds a dub or subtitles; it runs
-    // until grab settles the request, so the panel keeps looking (a series: any of its episodes asked)
-    private static ReleasesWalk Asked(GrabTitle title, int? tier) => new()
+    // until grab settles the request, so the panel keeps looking
+    private static ReleasesWalk Searching(GrabTitle title, int? tier) => new()
     {
         Id = -title.Id,
         Status = "searching",
@@ -215,9 +225,10 @@ public sealed class GrabReleasesClient : IReleasesClient
         Message = "searching",
     };
 
+    // a donor is cancelled with the upgrade it works for (grab then stops it and starts no other)
     private static ReleasesWalk WalkOf(GrabDownload d, int? tier) => new()
     {
-        Id = d.Id,
+        Id = d.Purpose == "donor" ? -d.TitleId : d.Id,
         Status = d.State switch
         {
             "completed" => "verifying",
