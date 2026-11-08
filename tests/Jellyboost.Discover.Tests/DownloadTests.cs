@@ -21,6 +21,17 @@ public class DownloadTests
     }
 
     [Fact]
+    public void ReleaseNamesHaveNoHtmlEntities()
+    {
+        var d = DownloadSummary.From(new List<GrabQueueItem>
+        {
+            new() { Download = new GrabDownload { Id = 1, Title = "90 Day Fianc&eacute; 2014 S06 &amp; more", State = "downloading", Size = 10, SizeLeft = 5 } },
+        })!;
+
+        Assert.Equal("90 Day Fiancé 2014 S06 & more", d.Entries[0].Title);
+    }
+
+    [Fact]
     public void Movie()
     {
         var d = DownloadSummary.From(new List<GrabQueueItem>

@@ -1,3 +1,4 @@
+using System.Net;
 using Jellyboost.Discover.Grab;
 
 namespace Jellyboost.Discover.Feeds;
@@ -44,7 +45,8 @@ public static class DownloadSummary
                 var left = size == 0 ? 0 : Math.Clamp(q.Download.SizeLeft ?? (long)Math.Round(size * (1 - q.Download.Fraction)), 0, size);
                 return new JellyboostDiscoverDownloadEntry
                 {
-                    Title = q.Download.Title,
+                    // grab before 1.12.2 kept indexers' HTML entities in release names ("Fianc&eacute;")
+                    Title = q.Download.Title is { } title ? WebUtility.HtmlDecode(title) : null,
                     Status = status,
                     Size = size,
                     SizeLeft = left,
