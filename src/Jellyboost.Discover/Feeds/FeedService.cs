@@ -33,6 +33,7 @@ public class FeedService
     private readonly GrabLibrary _grab;
     private readonly StateStore _store;
     private readonly LibraryIndex _library;
+    private readonly PosterResolver _posters;
     private readonly Func<JellyboostDiscoverConfiguration> _config;
     private readonly IServerConfigurationManager _server;
     private readonly IUserMetadataLanguage _userLanguages;
@@ -47,7 +48,7 @@ public class FeedService
     private readonly WatchHistory _history;
     private readonly object _requestsLock = new();
 
-    public FeedService(TmdbClient tmdb, GrabLibrary grab, StateStore store, LibraryIndex library, WatchHistory history, Func<JellyboostDiscoverConfiguration> config, IServerConfigurationManager server, IUserMetadataLanguage userLanguages, ILogger<FeedService> logger)
+    public FeedService(TmdbClient tmdb, GrabLibrary grab, StateStore store, LibraryIndex library, PosterResolver posters, WatchHistory history, Func<JellyboostDiscoverConfiguration> config, IServerConfigurationManager server, IUserMetadataLanguage userLanguages, ILogger<FeedService> logger)
     {
         _tmdb = tmdb;
         _history = history;
@@ -55,6 +56,7 @@ public class FeedService
         _store = store;
         _forYou = new(store.LoadForYou());
         _library = library;
+        _posters = posters;
         _config = config;
         _server = server;
         _userLanguages = userLanguages;
@@ -71,6 +73,7 @@ public class FeedService
         _grab.Invalidate();
         _tmdb.InvalidateReference();
         _library.Invalidate();
+        _posters.Clear();
     }
 
     /// <summary>Drop cached lists of one kind, e.g. after a task refreshed the underlying data.</summary>
@@ -215,7 +218,7 @@ public class FeedService
         var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         return new JellyboostDiscoverRowPage
         {
-            Items = StatusOverlay.Apply(raw.Items, grab, _library.Get()),
+            Items = await _posters.ApplyAsync(StatusOverlay.Apply(raw.Items, grab, _library.Get()), jellyfinUserId, ct).ConfigureAwait(false),
             Page = raw.Page,
             TotalPages = raw.TotalPages,
             Week = raw.Week,
@@ -322,7 +325,7 @@ public class FeedService
         var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         return new JellyboostDiscoverRowPage
         {
-            Items = StatusOverlay.Apply(raw.Items, grab, _library.Get()),
+            Items = await _posters.ApplyAsync(StatusOverlay.Apply(raw.Items, grab, _library.Get()), jellyfinUserId, ct).ConfigureAwait(false),
             Page = raw.Page,
             TotalPages = raw.TotalPages,
         };
@@ -350,7 +353,7 @@ public class FeedService
         var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         return new JellyboostDiscoverRowPage
         {
-            Items = StatusOverlay.Apply(res.Results.Where(r => r.Id > 0).Select(r => ToItem(r, mediaType)), grab, _library.Get()),
+            Items = await _posters.ApplyAsync(StatusOverlay.Apply(res.Results.Where(r => r.Id > 0).Select(r => ToItem(r, mediaType)), grab, _library.Get()), jellyfinUserId, ct).ConfigureAwait(false),
             Page = page,
             TotalPages = Math.Clamp(res.TotalPages, 1, 500),
         };
@@ -536,7 +539,8 @@ public class FeedService
         // today's statuses (a title requested since may be there now), minus what was watched since
         var fresh = StatusOverlay.Apply(page.Items, await _grab.GetAsync(ct).ConfigureAwait(false), _library.Get())
             .Where(i => !history.Watched.Contains(GrabLibrary.Key(i.MediaType, i.TmdbId)));
-        return new JellyboostDiscoverRowPage { Items = (owned ? fresh : fresh.Where(i => i.Status is ItemStatus.Missing or ItemStatus.Requested)).ToList() };
+        var shown = (owned ? fresh : fresh.Where(i => i.Status is ItemStatus.Missing or ItemStatus.Requested)).ToList();
+        return new JellyboostDiscoverRowPage { Items = await _posters.ApplyAsync(shown, jellyfinUserId, ct).ConfigureAwait(false) };
     }
 
     /// <summary>Computes a list (or joins the computation already running) and stores it.</summary>
@@ -721,7 +725,7 @@ public class FeedService
 
         var grab = await _grab.GetAsync(ct).ConfigureAwait(false);
         var library = _library.Get();
-        var item = StatusOverlay.Apply(new[] { ToItem(d, mediaType) }, grab, library)[0];
+        var item = (await _posters.ApplyAsync(StatusOverlay.Apply(new[] { ToItem(d, mediaType) }, grab, library), jellyfinUserId, ct).ConfigureAwait(false))[0];
         var seasonsOf = mediaType == "tv" && grab.TryGetValue(GrabLibrary.Key("tv", tmdbId), out var known) ? await _grab.WithSeasonsAsync(known, ct).ConfigureAwait(false) : null;
 
         var cfg = _config();
@@ -793,7 +797,8 @@ public class FeedService
             .ThenByDescending(i => i.Download!.Progress)
             .ToList();
 
-        live.Requests = await WantedAsync(grab, library, locale, ct).ConfigureAwait(false);
+        live.Downloads = await _posters.ApplyAsync(live.Downloads, jellyfinUserId, ct).ConfigureAwait(false);
+        live.Requests = await _posters.ApplyAsync(await WantedAsync(grab, library, locale, ct).ConfigureAwait(false), jellyfinUserId, ct).ConfigureAwait(false);
         return live;
     }
 

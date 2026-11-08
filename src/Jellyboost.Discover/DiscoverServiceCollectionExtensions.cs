@@ -67,6 +67,7 @@ public static class DiscoverServiceCollectionExtensions
         services.AddSingleton<GrabLibrary>();
         services.AddSingleton<StateStore>();
         services.AddSingleton<LibraryIndex>();
+        services.AddSingleton<PosterResolver>();
         services.AddSingleton<WatchHistory>();
         // each user's TMDB language; Jellyboost.Languages registers the real one later (the last registration wins)
         services.TryAddSingleton<Jellyboost.Abstractions.IUserMetadataLanguage>(Jellyboost.Abstractions.NullUserMetadataLanguage.Instance);

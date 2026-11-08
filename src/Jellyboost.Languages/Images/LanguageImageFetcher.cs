@@ -74,16 +74,7 @@ public sealed class LanguageImageFetcher
     /// <param name="images">TMDB's images of one kind.</param>
     /// <param name="language">The wanted language (<c>pt-BR</c> matches TMDB's <c>pt</c>).</param>
     /// <returns>The image, or null.</returns>
-    public static TmdbImage? Pick(IEnumerable<TmdbImage> images, string language)
-    {
-        var iso = IsoOf(language);
-        return images
-            .Where(i => string.Equals(i.Language, iso, StringComparison.OrdinalIgnoreCase))
-            .Where(i => !i.FilePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(i => i.VoteAverage)
-            .ThenByDescending(i => i.VoteCount)
-            .FirstOrDefault();
-    }
+    public static TmdbImage? Pick(IEnumerable<TmdbImage> images, string language) => PosterChoice.LanguagePick(images, language);
 
     /// <summary>The TMDB rendition downloaded for an image type, and its width.</summary>
     /// <param name="type">The image type.</param>
@@ -95,11 +86,7 @@ public sealed class LanguageImageFetcher
         _ => ("w780", 780),
     };
 
-    private static string IsoOf(string language)
-    {
-        var dash = language.IndexOf('-', StringComparison.Ordinal);
-        return (dash < 0 ? language : language[..dash]).ToLowerInvariant();
-    }
+    private static string IsoOf(string language) => PosterChoice.IsoOf(language);
 
     private static int? TmdbId(BaseItem? item)
         => item is not null && item.TryGetProviderId(MetadataProvider.Tmdb, out var id) && int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;

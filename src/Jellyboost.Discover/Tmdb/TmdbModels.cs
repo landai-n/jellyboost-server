@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Jellyboost.Abstractions;
 
 namespace Jellyboost.Discover.Tmdb;
 
@@ -24,6 +25,21 @@ public class TmdbResult
 
     [JsonIgnore] public string DisplayTitle => Title ?? Name ?? OriginalTitle ?? OriginalName ?? string.Empty;
     [JsonIgnore] public string? Date => string.IsNullOrEmpty(ReleaseDate) ? FirstAirDate : ReleaseDate;
+}
+
+/// <summary>The images of a title (<c>/{type}/{id}/images</c>); only the posters are read.</summary>
+public class TmdbImages
+{
+    [JsonPropertyName("posters")] public List<TmdbImageInfo> Posters { get; set; } = new();
+}
+
+/// <summary>One image of a title, in TMDB's order.</summary>
+public class TmdbImageInfo : IRankedImage
+{
+    [JsonPropertyName("file_path")] public string FilePath { get; set; } = string.Empty;
+    [JsonPropertyName("iso_639_1")] public string? Language { get; set; }
+    [JsonPropertyName("vote_average")] public double VoteAverage { get; set; }
+    [JsonPropertyName("vote_count")] public int VoteCount { get; set; }
 }
 
 public class TmdbPage

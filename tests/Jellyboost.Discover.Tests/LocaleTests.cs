@@ -7,9 +7,11 @@ using Jellyboost.Discover.Configuration;
 using Jellyboost.Discover.Feeds;
 using Jellyboost.Discover.Tmdb;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -36,15 +38,18 @@ public sealed class LocaleTests : IDisposable
 
         var library = new Mock<ILibraryManager>();
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(Array.Empty<BaseItem>());
+        library.Setup(l => l.GetVirtualFolders()).Returns(new List<VirtualFolderInfo>());
         var server = new Mock<IServerConfigurationManager>();
         server.Setup(s => s.Configuration).Returns(new ServerConfiguration { PreferredMetadataLanguage = "it" });
         var factory = new Factory(_tmdb);
         var grab = new GrabLibrary(new GrabClient(factory, new StaticGrabConnectionProvider(null), NullLogger<GrabClient>.Instance), NullLogger<GrabLibrary>.Instance);
+        var tmdb = new TmdbClient(factory, () => new TmdbOptions { Url = "https://tmdb.test/3/", Token = "eyJhbGciOi.payload.sig" }, NullLogger<TmdbClient>.Instance);
         _feeds = new FeedService(
-            new TmdbClient(factory, () => new TmdbOptions { Url = "https://tmdb.test/3/", Token = "eyJhbGciOi.payload.sig" }, NullLogger<TmdbClient>.Instance),
+            tmdb,
             grab,
             _db.NewStore(),
             new LibraryIndex(library.Object),
+            new PosterResolver(tmdb, library.Object, Mock.Of<IDtoService>(), Mock.Of<IUserManager>(), server.Object, languages.Object, NullLogger<PosterResolver>.Instance),
             new WatchHistory(library.Object, Mock.Of<IUserManager>(), Mock.Of<IUserDataManager>()),
             () => _cfg,
             server.Object,
@@ -150,6 +155,26 @@ public sealed class LocaleTests : IDisposable
         Assert.Contains(keys, k => k.StartsWith(German.ToString("N"), StringComparison.Ordinal) && k.EndsWith(":de", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task EachUserSeesThePosterTheLibraryWillShowThem()
+    {
+        // the library is in Italian (the server's language): Italian poster, whatever TMDB's default; a French reader gets the
+        // French one (Jellyboost.Languages), a German reader the library's, since TMDB has no German poster
+        var row = _cfg.EffectiveRows().First(r => r.Enabled && r.Kind != RowKinds.Top10 && r.Kind != RowKinds.Recent);
+        var fr = await _feeds.GetRowPageAsync(row.Id, 1, "movie", French.ToString("N"), CancellationToken.None);
+        var de = await _feeds.GetRowPageAsync(row.Id, 1, "movie", German.ToString("N"), CancellationToken.None);
+        var none = await _feeds.GetRowPageAsync(row.Id, 1, "movie", NoLanguage.ToString("N"), CancellationToken.None);
+        Assert.Equal("/fr.jpg", fr!.Items.Single().PosterPath);
+        Assert.Equal("/it.jpg", de!.Items.Single().PosterPath);
+        Assert.Equal("/it.jpg", none!.Items.Single().PosterPath);
+        Assert.Null(none.Items.Single().PosterImageTag);
+        Assert.Single(_tmdb.Languages("/movie/7/images")); // asked once for everyone
+
+        // no posters to be had: TMDB's default stays
+        var details = await _feeds.GetDetailsAsync("movie", 42, French.ToString("N"), CancellationToken.None);
+        Assert.Equal("/default.jpg", details!.Item.PosterPath);
+    }
+
     /// <summary>TMDB answering in the language asked for; jellyboost-grab is not configured, so never called.</summary>
     private sealed class FakeTmdb : HttpMessageHandler
     {
@@ -174,14 +199,18 @@ public sealed class LocaleTests : IDisposable
 
             var json = path switch
             {
+                "/3/movie/7/images"
+                    => """{"posters":[{"file_path":"/default.jpg","iso_639_1":"en","vote_average":9.9,"vote_count":50},{"file_path":"/fr.jpg","iso_639_1":"fr","vote_average":1,"vote_count":1},{"file_path":"/it.jpg","iso_639_1":"it","vote_average":2,"vote_count":1},{"file_path":"/none.jpg","iso_639_1":"xx","vote_average":8,"vote_count":9}]}""",
+                _ when path.EndsWith("/images", StringComparison.Ordinal)
+                    => "{}",
                 _ when path.StartsWith("/3/discover/", StringComparison.Ordinal)
-                    => $$"""{"page":1,"total_pages":1,"results":[{"id":7,"title":"Discover {{language}}","popularity":1}]}""",
+                    => $$"""{"page":1,"total_pages":1,"results":[{"id":7,"title":"Discover {{language}}","popularity":1,"poster_path":"/default.jpg"}]}""",
                 _ when path.StartsWith("/3/search/", StringComparison.Ordinal)
                     => $$"""{"page":2,"total_pages":3,"results":[{"id":0,"title":"No id"},{"id":9,"name":"Found {{language}}","first_air_date":"2021-01-15"}]}""",
                 _ when path.StartsWith("/3/genre/", StringComparison.Ordinal)
                     => $$"""{"genres":[{"id":1,"name":"Genre {{language}}"}]}""",
                 _ when path.StartsWith("/3/movie/", StringComparison.Ordinal)
-                    => $$"""{"id":{{path.Split('/')[3]}},"title":"Title {{path.Split('/')[3]}} {{language}}"}""",
+                    => $$"""{"id":{{path.Split('/')[3]}},"title":"Title {{path.Split('/')[3]}} {{language}}","poster_path":"/default.jpg"}""",
                 _ => "{}",
             };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });

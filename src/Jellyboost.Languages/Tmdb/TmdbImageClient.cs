@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
+using Jellyboost.Abstractions;
 using MediaBrowser.Providers.Plugins.Tmdb;
 using Microsoft.Extensions.Logging;
 
@@ -14,7 +15,7 @@ namespace Jellyboost.Languages.Tmdb;
 /// <param name="VoteCount">The vote count.</param>
 /// <param name="Width">The width of the original, in pixels.</param>
 /// <param name="Height">The height of the original, in pixels.</param>
-public sealed record TmdbImage(string FilePath, string? Language, double VoteAverage, int VoteCount, int Width, int Height);
+public sealed record TmdbImage(string FilePath, string? Language, double VoteAverage, int VoteCount, int Width, int Height) : IRankedImage;
 
 /// <summary>The images of a title (or of a season: posters only) on TMDB.</summary>
 /// <param name="Posters">The posters.</param>

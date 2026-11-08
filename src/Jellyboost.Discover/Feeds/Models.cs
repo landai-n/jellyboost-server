@@ -27,6 +27,11 @@ public class JellyboostDiscoverItem
     [JsonPropertyName("status")] public string Status { get; set; } = ItemStatus.Missing;
     /// <summary>Jellyfin item id when the title is in the library.</summary>
     [JsonPropertyName("jellyfinId")] public string? JellyfinId { get; set; }
+    /// <summary>
+    /// Tag of the Primary image the library shows this user (<c>/Items/{jellyfinId}/Images/Primary?tag=</c>), when the title is in
+    /// the library; <see cref="PosterPath"/> is then only a fallback.
+    /// </summary>
+    [JsonPropertyName("posterImageTag")] public string? PosterImageTag { get; set; }
     /// <summary>Set while jellyboost-grab is downloading the title.</summary>
     [JsonPropertyName("download")] public JellyboostDiscoverDownloadInfo? Download { get; set; }
     /// <summary>Set on the "requested" list: where a request that is not downloading yet stands.</summary>
