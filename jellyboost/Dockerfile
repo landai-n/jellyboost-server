@@ -19,6 +19,13 @@ ARG NODEJS_VERSION=22
 ARG OS_VERSION=trixie
 ARG FFMPEG_PACKAGE=jellyfin-ffmpeg7
 
+# Preview trailers (src/Jellyboost.Trailers): yt-dlp, and the JavaScript runtime it needs for YouTube.
+# The server keeps an updated copy of yt-dlp in its data folder; this one is the starting point.
+ARG YTDLP_VERSION=2026.10.26
+ARG YTDLP_SHA256=767ba9dce7052aa196f8b12652f433d76de128ba168966fa84b6394d5e6c6795
+ARG DENO_VERSION=2.9.8
+ARG DENO_SHA256=e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
+
 # https://github.com/intel/compute-runtime/releases (versions as pinned by jellyfin-packaging for 10.11.11)
 ARG GMMLIB_VER=22.10.0
 # >= Gen12 graphics (current)
@@ -62,6 +69,25 @@ RUN dotnet publish Jellyfin.Server \
       --self-contained true \
       --output /server \
       -p:DebugSymbols=false -p:DebugType=none
+
+#
+# (b2) yt-dlp and deno for the preview trailers, checked against their published checksums
+#
+FROM debian:${OS_VERSION}-slim AS trailer-tools
+ARG YTDLP_VERSION
+ARG YTDLP_SHA256
+ARG DENO_VERSION
+ARG DENO_SHA256
+RUN apt-get update \
+ && apt-get install --no-install-recommends --no-install-suggests --yes ca-certificates curl unzip \
+ && curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o /yt-dlp \
+         https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux \
+ && echo "${YTDLP_SHA256}  /yt-dlp" | sha256sum -c - \
+ && curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o /deno.zip \
+         https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/deno-x86_64-unknown-linux-gnu.zip \
+ && echo "${DENO_SHA256}  /deno.zip" | sha256sum -c - \
+ && unzip -q /deno.zip -d / \
+ && chmod 755 /yt-dlp /deno
 
 #
 # (c) Runtime
@@ -180,6 +206,7 @@ ENV LD_PRELOAD=/usr/lib/jellyfin/libjemalloc.so.2
 RUN mkdir -p ${JELLYFIN_DATA_DIR} ${JELLYFIN_CACHE_DIR} /media \
  && chmod 777 ${JELLYFIN_DATA_DIR} ${JELLYFIN_CACHE_DIR} /media
 
+COPY --from=trailer-tools /yt-dlp /deno /usr/local/bin/
 COPY --from=server-build /server /jellyfin
 COPY --from=web-build /web /jellyfin/jellyfin-web
 

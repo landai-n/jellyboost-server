@@ -85,6 +85,8 @@
     <ProjectReference Include="..\src\Jellyboost.Prune\Jellyboost.Prune.csproj" />
     <!-- JELLYBOOST: per-user languages -->
     <ProjectReference Include="..\src\Jellyboost.Languages\Jellyboost.Languages.csproj" />
+    <!-- JELLYBOOST: preview trailers -->
+    <ProjectReference Include="..\src\Jellyboost.Trailers\Jellyboost.Trailers.csproj" />
   </ItemGroup>
 
   <ItemGroup>

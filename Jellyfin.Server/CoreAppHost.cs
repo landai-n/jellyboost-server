@@ -7,6 +7,7 @@ using Jellyboost.Archive; // JELLYBOOST: Archive registration
 using Jellyboost.Discover; // JELLYBOOST: Discover registration
 using Jellyboost.Languages; // JELLYBOOST: per-user languages registration
 using Jellyboost.Prune; // JELLYBOOST: automatic pruning registration
+using Jellyboost.Trailers; // JELLYBOOST: preview trailers registration
 using Jellyboost.Releases; // JELLYBOOST: arr-releases registration
 using Jellyfin.Api.WebSocketListeners;
 using Jellyfin.Database.Implementations;
@@ -121,6 +122,8 @@ namespace Jellyfin.Server
 
             serviceCollection.AddJellyboostPrune(); // JELLYBOOST: "Leaving Jellyboost soon" automatic pruning (src/Jellyboost.Prune)
 
+            serviceCollection.AddJellyboostTrailers(); // JELLYBOOST: preview trailers for the cards' hover previews (src/Jellyboost.Trailers)
+
             base.RegisterServices(serviceCollection);
 
             serviceCollection.AddJellyboostLanguages(); // JELLYBOOST: per-user metadata language; wraps IDtoService and IItemRepository, so after the base registrations (src/Jellyboost.Languages)
@@ -148,6 +151,7 @@ namespace Jellyfin.Server
             yield return typeof(Jellyboost.Releases.ReleasesServiceCollectionExtensions).Assembly; // JELLYBOOST: Releases controller
             yield return typeof(Jellyboost.Prune.PruneServiceCollectionExtensions).Assembly; // JELLYBOOST: Prune controller, scheduled task and settings (jellyboost-prune)
             yield return typeof(Jellyboost.Languages.LanguagesServiceCollectionExtensions).Assembly; // JELLYBOOST: Languages controller and scheduled task
+            yield return typeof(Jellyboost.Trailers.TrailersServiceCollectionExtensions).Assembly; // JELLYBOOST: Trailers controller, scheduled task and settings (jellyboost-trailers)
         }
     }
 }
