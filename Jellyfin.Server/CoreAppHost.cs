@@ -7,8 +7,8 @@ using Jellyboost.Archive; // JELLYBOOST: Archive registration
 using Jellyboost.Discover; // JELLYBOOST: Discover registration
 using Jellyboost.Languages; // JELLYBOOST: per-user languages registration
 using Jellyboost.Prune; // JELLYBOOST: automatic pruning registration
-using Jellyboost.Trailers; // JELLYBOOST: preview trailers registration
 using Jellyboost.Releases; // JELLYBOOST: arr-releases registration
+using Jellyboost.Trailers; // JELLYBOOST: preview trailers registration
 using Jellyfin.Api.WebSocketListeners;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Drawing;
