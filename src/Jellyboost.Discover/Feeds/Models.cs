@@ -153,6 +153,13 @@ public class JellyboostDiscoverSeasonInfo
     [JsonPropertyName("status")] public string Status { get; set; } = ItemStatus.Missing;
 }
 
+/// <summary>The trailer a Discover card previews.</summary>
+public class JellyboostDiscoverTrailerResponse
+{
+    /// <summary>YouTube video id, null when the title has no trailer.</summary>
+    [JsonPropertyName("youTubeId")] public string? YouTubeId { get; set; }
+}
+
 public class JellyboostDiscoverDetailsResponse
 {
     [JsonPropertyName("item")] public JellyboostDiscoverItem Item { get; set; } = new();

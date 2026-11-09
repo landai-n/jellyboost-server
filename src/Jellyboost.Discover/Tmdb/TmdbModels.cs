@@ -114,3 +114,20 @@ public class TmdbDetails : TmdbResult
             .FirstOrDefault(kv => string.Equals(kv.Key, region, StringComparison.OrdinalIgnoreCase)).Value?
             .Flatrate ?? new();
 }
+
+/// <summary>The videos of a title (<c>/{type}/{id}/videos</c>).</summary>
+public class TmdbVideos
+{
+    [JsonPropertyName("results")] public List<TmdbVideo> Results { get; set; } = new();
+}
+
+/// <summary>One video of a title: a trailer, teaser, clip... on YouTube or Vimeo.</summary>
+public class TmdbVideo
+{
+    [JsonPropertyName("key")] public string? Key { get; set; }
+    [JsonPropertyName("site")] public string? Site { get; set; }
+    [JsonPropertyName("type")] public string? Type { get; set; }
+    [JsonPropertyName("official")] public bool Official { get; set; }
+    [JsonPropertyName("iso_639_1")] public string? Language { get; set; }
+    [JsonPropertyName("published_at")] public string? PublishedAt { get; set; }
+}

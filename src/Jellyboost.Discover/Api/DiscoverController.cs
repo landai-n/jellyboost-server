@@ -243,6 +243,33 @@ public class DiscoverController : ControllerBase
         }
     }
 
+    /// <summary>The YouTube trailer a Discover card plays while hovered.</summary>
+    [HttpGet("Trailer/{mediaType}/{tmdbId:int}", Name = "GetDiscoverTrailer")]
+    [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
+    public async Task<ActionResult<JellyboostDiscoverTrailerResponse>> Trailer([FromRoute] string mediaType, [FromRoute] int tmdbId, CancellationToken ct)
+    {
+        if (UserId is not { } user)
+        {
+            return Unauthorized();
+        }
+
+        if (!ValidMediaType(mediaType))
+        {
+            return BadRequest(new JellyboostDiscoverMessageResponse { Message = "mediaType must be movie or tv" });
+        }
+
+        try
+        {
+            var id = await _feeds.GetTrailerAsync(mediaType, tmdbId, user, ct).ConfigureAwait(false);
+            Response.Headers.CacheControl = "private, max-age=86400";
+            return new JellyboostDiscoverTrailerResponse { YouTubeId = id };
+        }
+        catch (ServiceException e)
+        {
+            return Error(e);
+        }
+    }
+
     [HttpPost("Request", Name = "CreateDiscoverRequest")]
     [Produces(MediaTypeNames.Application.Json, JsonDefaults.CamelCaseMediaType, JsonDefaults.PascalCaseMediaType)]
     public async Task<ActionResult<JellyboostDiscoverMessageResponse>> CreateRequest([FromBody] JellyboostDiscoverRequestBody body, CancellationToken ct)

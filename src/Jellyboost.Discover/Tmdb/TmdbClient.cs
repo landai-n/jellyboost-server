@@ -78,6 +78,10 @@ public class TmdbClient : ApiClient
     public Task<TmdbDetails> DetailsAsync(string mediaType, int tmdbId, string language, CancellationToken ct)
         => SendAsync<TmdbDetails>(Build(HttpMethod.Get, $"{Type(mediaType)}/{tmdbId}?language={Escape(language)}&append_to_response={Escape("watch/providers,external_ids")}"), ct);
 
+    /// <summary>The videos of a title in some languages ("fr,en,null": null is a video without a language).</summary>
+    public Task<TmdbVideos> VideosAsync(string mediaType, int tmdbId, string languages, CancellationToken ct)
+        => SendAsync<TmdbVideos>(Build(HttpMethod.Get, $"{Type(mediaType)}/{tmdbId}/videos?include_video_language={Escape(languages)}"), ct);
+
     /// <summary>Every poster of a title, in every language (what Jellyfin's TMDB image provider chooses from).</summary>
     public Task<TmdbImages> ImagesAsync(string mediaType, int tmdbId, CancellationToken ct)
         => SendAsync<TmdbImages>(Build(HttpMethod.Get, $"{Type(mediaType)}/{tmdbId}/images"), ct);

@@ -40,6 +40,7 @@ public class FeedService
     private readonly ILogger<FeedService> _logger;
     private readonly ConcurrentDictionary<string, (DateTime At, JellyboostDiscoverRowPage Page)> _lists = new();
     private readonly ConcurrentDictionary<string, (DateTime At, TmdbDetails Details)> _details = new();
+    private readonly ConcurrentDictionary<string, (DateTime At, string? YouTubeId)> _trailers = new();
     private readonly ConcurrentDictionary<string, (DateTime At, List<TmdbResult> Results)> _recommendations = new();
     /// <summary>"user:type:owned:locale" -> the last list; kept on disk, refreshed in the background.</summary>
     private readonly ConcurrentDictionary<string, ForYouEntry> _forYou;
@@ -67,6 +68,7 @@ public class FeedService
     {
         _lists.Clear();
         _details.Clear();
+        _trailers.Clear();
         _recommendations.Clear();
         _forYou.Clear();
         _store.SaveForYou(new());
@@ -712,6 +714,30 @@ public class FeedService
         {
             _logger.LogDebug("Jellyboost Discover: no recommendations for {Type} {Id}: {Message}", mediaType, tmdbId, e.Message);
             return new();
+        }
+    }
+
+    /// <summary>The YouTube id of a title's trailer for hover previews (see <see cref="TrailerChoice"/>), else null.</summary>
+    public async Task<string?> GetTrailerAsync(string mediaType, int tmdbId, string? jellyfinUserId, CancellationToken ct)
+    {
+        var language = TrailerChoice.Language(LocaleFor(jellyfinUserId));
+        var key = $"{language}:{mediaType}:{tmdbId}";
+        if (_trailers.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < DetailsTtl)
+        {
+            return hit.YouTubeId;
+        }
+
+        try
+        {
+            var videos = await _tmdb.VideosAsync(mediaType, tmdbId, language == "en" ? "en,null" : $"{language},en,null", ct).ConfigureAwait(false);
+            var id = TrailerChoice.Pick(videos?.Results ?? new(), language);
+            _trailers[key] = (DateTime.UtcNow, id);
+            return id;
+        }
+        catch (ServiceException e) when (e.Status == HttpStatusCode.NotFound)
+        {
+            _trailers[key] = (DateTime.UtcNow, null);
+            return null;
         }
     }
 
