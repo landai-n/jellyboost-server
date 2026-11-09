@@ -43,7 +43,7 @@ public class TrailerStoreTests
         using var f = new TrailerFixture();
         var id = Guid.NewGuid();
         var now = DateTime.UtcNow;
-        Assert.False(f.Store.Needs(id, null, now));
+        Assert.False(f.Store.Needs(id, (string?)null, now));
         Assert.True(f.Store.Needs(id, "abcdefghijk", now));
 
         f.Store.Write(id, new TrailerRecord("abcdefghijk", true, now));
@@ -115,6 +115,67 @@ public class TrailerServiceTests
         Id = Guid.NewGuid(),
         RemoteTrailers = new[] { new MediaUrl { Url = "https://www.youtube.com/watch?v=abcdefghijk" } },
     };
+
+    [Fact]
+    public void AStoredOrFailedTrailerCountsForEveryTrailerOfTheItem()
+    {
+        using var f = new TrailerFixture();
+        var id = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        f.Store.Write(id, new TrailerRecord("bbbbbbbbbbb", false, now, "blocked"));
+        Assert.False(f.Store.Needs(id, new[] { "aaaaaaaaaaa", "bbbbbbbbbbb" }, now));
+        Assert.True(f.Store.Needs(id, new[] { "ccccccccccc" }, now));
+        Assert.False(f.Store.Needs(id, Array.Empty<string>(), now));
+    }
+
+    [Fact]
+    public async Task ABlockedTrailerFallsBackToTheNextOne()
+    {
+        using var f = new TrailerFixture();
+        var movie = new Movie
+        {
+            Id = Guid.NewGuid(),
+            RemoteTrailers = new[] { new MediaUrl { Url = "https://youtu.be/blocked0000" }, new MediaUrl { Url = "https://youtu.be/working000" + "0" } },
+        };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById(movie.Id)).Returns(movie);
+        var fetcher = new BlockedFirstFetcher(f.Store);
+        using var service = new TrailerService(library.Object, f.Store, fetcher, NullLogger<TrailerService>.Instance) { Pause = TimeSpan.Zero };
+        await service.StartAsync(CancellationToken.None);
+        service.Prioritize(movie);
+        Assert.Equal(movie.Id, fetcher.Stored.Take(new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token));
+        await service.StopAsync(CancellationToken.None);
+        Assert.Equal(new[] { "blocked0000", "working0000" }, fetcher.Tried);
+    }
+
+    private sealed class BlockedFirstFetcher : TrailerFetcher
+    {
+        private readonly TrailerStore _store;
+
+        public BlockedFirstFetcher(TrailerStore store)
+            : base(store, Mock.Of<IMediaEncoder>(), new ProcessRunner(), NullLogger<TrailerFetcher>.Instance)
+        {
+            _store = store;
+        }
+
+        public ConcurrentQueue<string> Tried { get; } = new();
+
+        public BlockingCollection<Guid> Stored { get; } = new();
+
+        public override async Task<bool> FetchAsync(Guid itemId, string videoId, CancellationToken cancellationToken)
+        {
+            Tried.Enqueue(videoId);
+            var ok = videoId != "blocked0000";
+            _store.Write(itemId, new TrailerRecord(videoId, ok, DateTime.UtcNow));
+            if (ok)
+            {
+                await File.WriteAllTextAsync(_store.VideoPath(itemId), "mp4", cancellationToken);
+                Stored.Add(itemId, cancellationToken);
+            }
+
+            return ok;
+        }
+    }
 
     [Fact]
     public async Task HoveredTitlesAreFetchedBeforeTheQueue()

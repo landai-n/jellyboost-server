@@ -90,14 +90,25 @@ public class TrailerStore
     /// <param name="now">Now.</param>
     /// <returns>Whether to fetch.</returns>
     public bool Needs(Guid itemId, string? videoId, DateTime now)
+        => Needs(itemId, videoId is null ? Array.Empty<string>() : new[] { videoId }, now);
+
+    /// <summary>
+    /// Whether an item needs its trailer fetched: it has YouTube trailers, and neither a stored file of one of them nor a recent
+    /// failure of them (a record of a video it no longer lists means its trailers changed).
+    /// </summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="videoIds">Its YouTube trailers.</param>
+    /// <param name="now">Now.</param>
+    /// <returns>Whether to fetch.</returns>
+    public bool Needs(Guid itemId, IReadOnlyList<string> videoIds, DateTime now)
     {
-        if (videoId is null)
+        if (videoIds.Count == 0)
         {
             return false;
         }
 
         var record = Read(itemId);
-        if (record is null || !string.Equals(record.VideoId, videoId, StringComparison.Ordinal))
+        if (record is null || !videoIds.Contains(record.VideoId, StringComparer.Ordinal))
         {
             return true;
         }

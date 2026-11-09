@@ -20,6 +20,20 @@ public class YouTubeTests
         => Assert.Equal(expected, YouTube.VideoId(url));
 
     [Fact]
+    public void VideoIdsKeepTheOrderWithoutRepeats()
+    {
+        var trailers = new[]
+        {
+            new MediaUrl { Url = "https://vimeo.com/1" },
+            new MediaUrl { Url = "https://www.youtube.com/watch?v=bbbbbbbbbbb" },
+            new MediaUrl { Url = "https://youtu.be/aaaaaaaaaaa" },
+            new MediaUrl { Url = "https://www.youtube.com/watch?v=bbbbbbbbbbb" },
+        };
+        Assert.Equal(new[] { "bbbbbbbbbbb", "aaaaaaaaaaa" }, YouTube.VideoIds(trailers));
+        Assert.Empty(YouTube.VideoIds(null));
+    }
+
+    [Fact]
     public void FirstVideoIdSkipsOtherSites()
     {
         var trailers = new[] { new MediaUrl { Url = "https://vimeo.com/1" }, new MediaUrl { Url = "https://youtu.be/abcdefghijk" } };

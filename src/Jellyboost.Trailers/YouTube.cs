@@ -26,6 +26,12 @@ public static partial class YouTube
     public static string? FirstVideoId(IEnumerable<MediaUrl>? trailers)
         => trailers?.Select(t => VideoId(t.Url)).FirstOrDefault(id => id is not null);
 
+    /// <summary>Every YouTube trailer of an item, in order, without repeats: the next one is tried when one cannot be had.</summary>
+    /// <param name="trailers">The item's remote trailers.</param>
+    /// <returns>The video ids.</returns>
+    public static IReadOnlyList<string> VideoIds(IEnumerable<MediaUrl>? trailers)
+        => trailers?.Select(t => VideoId(t.Url)).OfType<string>().Distinct(StringComparer.Ordinal).ToList() ?? new List<string>();
+
     /// <summary>The watch URL of a video.</summary>
     /// <param name="videoId">The video id.</param>
     /// <returns>The URL.</returns>

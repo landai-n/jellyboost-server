@@ -42,6 +42,9 @@ public sealed class TrailerService : IHostedService, IDisposable
     /// <summary>Gets or sets the pause between two downloads, to stay a modest client of YouTube.</summary>
     public TimeSpan Pause { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Gets how many of an item's trailers are tried, in order, until one is stored.</summary>
+    public static int MaxTries => 3;
+
     /// <summary>Gets the number of items waiting for their trailer.</summary>
     public int Pending => _queued.Count;
 
@@ -91,7 +94,7 @@ public sealed class TrailerService : IHostedService, IDisposable
             return false;
         }
 
-        if (!_store.Needs(item.Id, YouTube.FirstVideoId(item.RemoteTrailers), DateTime.UtcNow))
+        if (!_store.Needs(item.Id, YouTube.VideoIds(item.RemoteTrailers), DateTime.UtcNow))
         {
             return false;
         }
@@ -113,7 +116,7 @@ public sealed class TrailerService : IHostedService, IDisposable
     /// <returns>Whether it was moved to the front.</returns>
     public bool Prioritize(BaseItem item)
     {
-        if (!Previewed(item) || !_store.Settings.Enabled || !_store.Needs(item.Id, YouTube.FirstVideoId(item.RemoteTrailers), DateTime.UtcNow))
+        if (!Previewed(item) || !_store.Settings.Enabled || !_store.Needs(item.Id, YouTube.VideoIds(item.RemoteTrailers), DateTime.UtcNow))
         {
             return false;
         }
@@ -183,11 +186,20 @@ public sealed class TrailerService : IHostedService, IDisposable
         try
         {
             // read again: the item may have left, changed trailer, or been fetched while it waited
-            if (_store.Settings.Enabled && _library.GetItemById(id) is { } item && YouTube.FirstVideoId(item.RemoteTrailers) is { } video
-                && _store.Needs(id, video, DateTime.UtcNow))
+            if (_store.Settings.Enabled && _library.GetItemById(id) is { } item
+                && YouTube.VideoIds(item.RemoteTrailers) is { Count: > 0 } videos
+                && _store.Needs(id, videos, DateTime.UtcNow))
             {
-                await _fetcher.FetchAsync(id, video, cancellationToken).ConfigureAwait(false);
-                await Task.Delay(Pause, cancellationToken).ConfigureAwait(false);
+                // a removed or blocked video: the item's next trailer
+                foreach (var video in videos.Take(MaxTries))
+                {
+                    var stored = await _fetcher.FetchAsync(id, video, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(Pause, cancellationToken).ConfigureAwait(false);
+                    if (stored)
+                    {
+                        break;
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
