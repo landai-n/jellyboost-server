@@ -117,9 +117,10 @@ public class TrailerFetcher
                 return Fail(itemId, videoId, "encoding failed: " + LastLine(encode.Error));
             }
 
-            File.Move(encoded, _store.VideoPath(itemId), true);
-            _store.Write(itemId, new TrailerRecord(videoId, true, DateTime.UtcNow));
-            _logger.LogInformation("Stored the trailer of {Item} ({Video}, {Size} kB)", itemId, videoId, new FileInfo(_store.VideoPath(itemId)).Length / 1024);
+            var path = _store.VideoPath(itemId, videoId);
+            File.Move(encoded, path, true);
+            _store.Record(itemId, new TrailerRecord(videoId, true, DateTime.UtcNow));
+            _logger.LogInformation("Stored the trailer of {Item} ({Video}, {Size} kB)", itemId, videoId, new FileInfo(path).Length / 1024);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -146,7 +147,7 @@ public class TrailerFetcher
     private bool Fail(Guid itemId, string videoId, string reason)
     {
         _logger.LogInformation("No trailer stored for {Item} ({Video}): {Reason}", itemId, videoId, reason);
-        _store.Write(itemId, new TrailerRecord(videoId, false, DateTime.UtcNow, reason));
+        _store.Record(itemId, new TrailerRecord(videoId, false, DateTime.UtcNow, reason));
         return false;
     }
 

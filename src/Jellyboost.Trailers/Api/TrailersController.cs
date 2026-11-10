@@ -19,21 +19,24 @@ public class TrailersController : ControllerBase
     private readonly TrailerService _service;
     private readonly ILibraryManager _library;
     private readonly IUserManager _users;
+    private readonly TrailerLanguages _languages;
 
     /// <summary>Initializes a new instance of the <see cref="TrailersController"/> class.</summary>
     /// <param name="store">The trailer store.</param>
     /// <param name="service">The trailer service.</param>
     /// <param name="library">The library manager.</param>
     /// <param name="users">The user manager.</param>
-    public TrailersController(TrailerStore store, TrailerService service, ILibraryManager library, IUserManager users)
+    /// <param name="languages">The language each person gets trailers in.</param>
+    public TrailersController(TrailerStore store, TrailerService service, ILibraryManager library, IUserManager users, TrailerLanguages languages)
     {
+        _languages = languages;
         _store = store;
         _service = service;
         _library = library;
         _users = users;
     }
 
-    /// <summary>Gets the preview trailer of a movie or series (MP4, byte ranges supported).</summary>
+    /// <summary>Gets the preview trailer of a movie or series in the user's language (MP4, byte ranges supported).</summary>
     /// <param name="itemId">The movie or series.</param>
     /// <response code="200">The video.</response>
     /// <response code="404">No stored trailer (it is then fetched next), or the item is not one the user can see.</response>
@@ -50,15 +53,15 @@ public class TrailersController : ControllerBase
             return NotFound();
         }
 
-        if (_store.Find(itemId) is not { } path)
+        if (_store.Find(itemId, _languages.For(user, item)) is not { } path)
         {
             // someone is looking at this card: fetch its trailer next, for the next preview
             _service.Prioritize(item);
             return NotFound();
         }
 
-        // a trailer changes only when its file is replaced: let the browser keep it
-        Response.Headers.CacheControl = "private, max-age=86400";
+        // the file changes with the trailer chosen (another language, a better one): the browser asks again
+        Response.Headers.CacheControl = "private, no-cache";
         return PhysicalFile(path, "video/mp4", true);
     }
 

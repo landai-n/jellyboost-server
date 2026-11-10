@@ -126,6 +126,8 @@ namespace Jellyfin.Server
 
             base.RegisterServices(serviceCollection);
 
+            serviceCollection.AddJellyboostTrailerOrder(); // JELLYBOOST: trailers listed in each person's language first; wraps IDtoService, so after the base registrations (src/Jellyboost.Trailers)
+
             serviceCollection.AddJellyboostLanguages(); // JELLYBOOST: per-user metadata language; wraps IDtoService and IItemRepository, so after the base registrations (src/Jellyboost.Languages)
         }
 
