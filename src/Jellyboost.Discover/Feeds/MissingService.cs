@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Jellyboost.Discover.Clients;
 using Jellyboost.Discover.Grab;
 using Jellyboost.Grab;
@@ -81,7 +82,7 @@ public class JellyboostMissingRequestBody
 /// from jellyboost-grab, which keeps TMDB's list of every series of the library. Asking marks only those episodes wanted: it never
 /// turns on "follow new episodes".
 /// </summary>
-public class MissingService
+public partial class MissingService
 {
     private readonly IGrabClient _grabClient;
     private readonly GrabLibrary _grab;
@@ -383,17 +384,40 @@ public class MissingService
         });
         foreach (var e in items.OfType<Episode>())
         {
-            if (e.ParentIndexNumber is not > 0 || e.IndexNumber is not { } first)
+            // a file not refreshed yet has no numbers: its season folder, then the SxxEyy of its name
+            var named = NumbersOf(e.Path);
+            var season = e.ParentIndexNumber ?? e.Season?.IndexNumber ?? named?.Season;
+            var first = e.IndexNumber ?? named?.First;
+            if (season is not > 0 || first is not { } from)
             {
                 continue;
             }
 
-            for (var n = first; n <= Math.Max(first, e.IndexNumberEnd ?? first); n++)
+            var to = e.IndexNumber is not null ? e.IndexNumberEnd ?? from : named?.Last ?? from;
+            for (var n = from; n <= Math.Max(from, to); n++)
             {
-                have.Add((e.ParentIndexNumber.Value, n));
+                have.Add((season.Value, n));
             }
         }
 
         return have;
     }
+
+    /// <summary>Season and episode numbers of a file name such as <c>Show.S02E03.mkv</c> or <c>Show.S02E03-E04.mkv</c>.</summary>
+    internal static (int Season, int First, int Last)? NumbersOf(string? path)
+    {
+        var match = EpisodeName().Match(Path.GetFileName(path ?? string.Empty));
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var season = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        var first = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        var last = match.Groups[3].Success ? int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) : first;
+        return (season, first, last);
+    }
+
+    [GeneratedRegex(@"[Ss](\d{1,3})[Ee](\d{1,4})(?:-?[Ee](\d{1,4}))?")]
+    private static partial Regex EpisodeName();
 }

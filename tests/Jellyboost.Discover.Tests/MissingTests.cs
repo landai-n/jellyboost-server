@@ -115,4 +115,18 @@ public class MissingTests
         Assert.Equal(("requested", 0), (requested.State, requested.MissingCount));
         Assert.Null(missing.Episodes);
     }
+
+    [Theory]
+    [InlineData("/media/series/BEEF/Season 2/BEEF.S02E01.MULTi.1080p.WEB.x264-FW.mkv", 2, 1, 1)]
+    [InlineData("/media/series/Show/Season 1/Show.s01e03-e04.mkv", 1, 3, 4)]
+    [InlineData("/media/series/Show/Season 1/Show.S01E05E06.mkv", 1, 5, 6)]
+    public void AFileNameGivesItsNumbers(string path, int season, int first, int last)
+        => Assert.Equal((season, first, last), MissingService.NumbersOf(path));
+
+    [Fact]
+    public void AFileNameWithoutNumbersGivesNone()
+    {
+        Assert.Null(MissingService.NumbersOf("/media/series/Show/Season 1/Pilot.mkv"));
+        Assert.Null(MissingService.NumbersOf(null));
+    }
 }
