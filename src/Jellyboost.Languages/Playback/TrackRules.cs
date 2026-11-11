@@ -172,6 +172,45 @@ public static partial class TrackRules
         return ForcedFor(subtitles, audio, forcedByLines, audioStream?.Title)?.Index ?? -1;
     }
 
+    /// <summary>
+    /// The starting audio: upstream's (the remembered track, the file's default, the preferred language) unless the person does not
+    /// understand its language. French MULTI releases flag their French track as default, and upstream plays the default track
+    /// before the person's language; then the first track in the first language they understand, a plain one before an audio
+    /// description or a commentary.
+    /// </summary>
+    /// <param name="streams">The streams.</param>
+    /// <param name="audioIndex">Upstream's starting audio stream.</param>
+    /// <param name="languages">The languages the person listens in, most wanted first.</param>
+    /// <returns>The audio stream index, or null to keep upstream's.</returns>
+    public static int? ChooseAudio(IReadOnlyList<MediaStream> streams, int? audioIndex, IReadOnlyList<string> languages)
+    {
+        var codes = languages.Select(Code).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        if (codes.Count == 0)
+        {
+            return null;
+        }
+
+        var audio = streams.Where(s => s.Type == MediaStreamType.Audio).ToList();
+        if (audio.FirstOrDefault(s => s.Index == audioIndex) is { } current && (Code(current.Language) is not { } language || codes.Contains(language)))
+        {
+            return null;
+        }
+
+        foreach (var code in codes)
+        {
+            var match = audio.Where(s => Code(s.Language) == code)
+                .OrderBy(s => s.Title is { } t && DescribedTitle().IsMatch(t) ? 1 : 0)
+                .ThenBy(s => s.IsDefault ? 0 : 1)
+                .FirstOrDefault();
+            if (match is not null)
+            {
+                return match.Index;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The regional variant a track's title names: <c>ca</c> for Québec (VFQ, Canadien), <c>fr</c> for France (VFF, TrueFrench); null when it names none.</summary>
     /// <param name="title">The track title.</param>
     /// <returns>The variant, or null.</returns>
@@ -193,6 +232,9 @@ public static partial class TrackRules
 
     [GeneratedRegex(@"\bvff\b|\bvf2\b|truefrench|\(france\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FranceTitle();
+
+    [GeneratedRegex(@"descri|commentar|\bad\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DescribedTitle();
 
     [GeneratedRegex("forc", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ForcedTitle();

@@ -159,4 +159,35 @@ public class TrackRulesTests
         var picked = CountSubtitleLinesTask.Candidates([.. Mockingjay(), Sub(7, "spa"), Sub(8, "fre", external: true)]);
         Assert.Equal([2, 3, 4, 5], picked.Select(s => s.Index).Order());
     }
+
+    // Carrie (MULTI): French flagged default, the English original, its audio description
+    private static List<MediaStream> Carrie() =>
+    [
+        new() { Type = MediaStreamType.Video, Index = 0 },
+        new() { Type = MediaStreamType.Audio, Index = 1, Language = "fre", Title = "European", IsDefault = true },
+        new() { Type = MediaStreamType.Audio, Index = 2, Language = "eng", Title = "VO" },
+        new() { Type = MediaStreamType.Audio, Index = 3, Language = "eng", Title = "Descriptive (VO)" },
+    ];
+
+    [Fact]
+    public void ChooseAudio_NotUnderstoodDefault_TheFirstUnderstoodLanguage()
+    {
+        Assert.Equal(2, TrackRules.ChooseAudio(Carrie(), 1, ["en", "id"]));
+        Assert.Equal(2, TrackRules.ChooseAudio(Carrie(), null, ["en"]));
+        Assert.Equal(4, TrackRules.ChooseAudio([.. Carrie().Where(s => s.Index != 2).Append(new() { Type = MediaStreamType.Audio, Index = 4, Language = "eng" })], 1, ["en"]));
+    }
+
+    [Fact]
+    public void ChooseAudio_UnderstoodOrUnknown_KeepsUpstreams()
+    {
+        Assert.Null(TrackRules.ChooseAudio(Carrie(), 1, ["fr", "en"]));
+        Assert.Null(TrackRules.ChooseAudio(Carrie(), 3, ["en"])); // chose the description: kept
+        Assert.Null(TrackRules.ChooseAudio(Carrie(), 1, [])); // no languages set
+        Assert.Null(TrackRules.ChooseAudio(Carrie(), 1, ["it"])); // no track they understand
+        Assert.Null(TrackRules.ChooseAudio([Audio(1, "und"), Audio(2, "eng")], 1, ["en"]));
+    }
+
+    [Fact]
+    public void ChooseAudio_OwnLanguageFirst()
+        => Assert.Equal(2, TrackRules.ChooseAudio([Audio(1, "jpn"), Audio(2, "fre"), Audio(3, "eng")], 1, ["fr", "en", "fr"]));
 }

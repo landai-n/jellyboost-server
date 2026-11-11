@@ -6,7 +6,8 @@ using Microsoft.Extensions.Hosting;
 namespace Jellyboost.Languages.Playback;
 
 /// <summary>
-/// The starting subtitle of every playback, in every app (<see cref="TrackChoiceGate"/>): subtitles that carry only the foreign
+/// The starting audio and subtitle of every playback, in every app (<see cref="TrackChoiceGate"/>): the audio in a language the
+/// person understands (<see cref="TrackRules.ChooseAudio"/>), then subtitles that carry only the foreign
 /// lines are marked forced (by flag, title or line count), then <see cref="TrackRules.Choose"/> picks for the person watching.
 /// </summary>
 public sealed class TrackChoice : ITrackChoice
@@ -27,7 +28,20 @@ public sealed class TrackChoice : ITrackChoice
     public void Apply(Guid userId, Guid itemId, MediaSourceInfo source, bool rememberedSubtitle)
     {
         var streams = source.MediaStreams;
-        if (streams is null || !streams.Any(s => s.Type == MediaStreamType.Subtitle))
+        if (streams is null)
+        {
+            return;
+        }
+
+        // the audio first: the subtitle depends on it
+        var person = _users.Get(userId);
+        string[] listens = person.MetadataLanguage is { } own ? [own, .. person.Understood] : [.. person.Understood];
+        if (TrackRules.ChooseAudio(streams, source.DefaultAudioStreamIndex, listens) is { } audio)
+        {
+            source.DefaultAudioStreamIndex = audio;
+        }
+
+        if (!streams.Any(s => s.Type == MediaStreamType.Subtitle))
         {
             return;
         }
@@ -35,7 +49,7 @@ public sealed class TrackChoice : ITrackChoice
         var forced = TrackRules.ForcedByLines(streams, itemId == Guid.Empty ? new Dictionary<int, int>() : _lines.Get(itemId));
         MarkForced(streams, forced);
 
-        var understood = _users.Get(userId).Understood;
+        var understood = person.Understood;
         var chosen = TrackRules.Choose(streams, source.DefaultAudioStreamIndex, understood, rememberedSubtitle ? source.DefaultSubtitleStreamIndex : null, forced);
         if (chosen is not { } index)
         {
