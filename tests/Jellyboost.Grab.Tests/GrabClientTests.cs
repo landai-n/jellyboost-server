@@ -50,14 +50,16 @@ public sealed class GrabClientTests
     {
         var fake = new FakeGrab();
 
-        var title = await Client(fake).RequestTitleAsync("series", 77, [3, 1, 3], "alice", default);
+        var title = await Client(fake).RequestTitleAsync("series", 77, [3, 1, 3], "alice", null, default);
 
         var post = Assert.Single(fake.Requests);
         Assert.Equal("POST /titles", post.Route);
         Assert.Equal("""{"kind":"series","tmdbId":77,"seasons":[1,3],"requestedBy":"alice"}""", post.Body);
         Assert.True(title.Wanted);
-        await Client(fake).RequestTitleAsync("movie", 5, null, null, default);
+        await Client(fake).RequestTitleAsync("movie", 5, null, null, false, default);
         Assert.Equal("""{"kind":"movie","tmdbId":5}""", fake.Requests[^1].Body);
+        await Client(fake).RequestTitleAsync("series", 78, [2], null, false, default);
+        Assert.Equal("""{"kind":"series","tmdbId":78,"seasons":[2],"follow":false}""", fake.Requests[^1].Body);
     }
 
     [Fact]

@@ -883,6 +883,25 @@ public class FeedService
     }
 
     /// <summary>
+    /// Notes that a user asked for seasons of a series outside Discover (the missing seasons of a series page), so Discover shows
+    /// who asked; the seasons are added to those of an earlier request.
+    /// </summary>
+    public void RecordSeasonRequest(int tmdbId, IReadOnlyList<int> seasons, string jellyfinUserId, string? userName)
+        => UpdateRecords(records =>
+        {
+            var key = GrabLibrary.Key("tv", tmdbId);
+            var earlier = records.GetValueOrDefault(key);
+            records[key] = new RequestRecord
+            {
+                UserId = jellyfinUserId,
+                UserName = userName,
+                At = DateTime.UtcNow,
+                // an earlier request without seasons asked for the whole series, which still holds
+                Seasons = earlier is { Seasons.Count: 0 } ? new() : (earlier?.Seasons ?? new()).Concat(seasons).Distinct().Order().ToList(),
+            };
+        });
+
+    /// <summary>
     /// Searches again for a wanted title jellyboost-grab did not find (series: the given seasons, null
     /// or empty = every wanted one); keeps who requested it and shows it as searching again.
     /// </summary>

@@ -228,7 +228,7 @@ public class GrabLibrary : IDisposable
                 throw new ServiceException(HttpStatusCode.Conflict, "This movie is already available.");
             }
 
-            await _grab.RequestTitleAsync("movie", tmdbId, null, requestedBy, ct).ConfigureAwait(false);
+            await _grab.RequestTitleAsync("movie", tmdbId, null, requestedBy, null, ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
         Invalidate();
     }
@@ -239,7 +239,7 @@ public class GrabLibrary : IDisposable
     /// </summary>
     public async Task RequestSeriesAsync(int tmdbId, IReadOnlyList<int>? seasons, string? requestedBy, CancellationToken ct)
     {
-        await Wrap(() => _grab.RequestTitleAsync("series", tmdbId, seasons, requestedBy, ct)).ConfigureAwait(false);
+        await Wrap(() => _grab.RequestTitleAsync("series", tmdbId, seasons, requestedBy, null, ct)).ConfigureAwait(false);
         Invalidate();
     }
 

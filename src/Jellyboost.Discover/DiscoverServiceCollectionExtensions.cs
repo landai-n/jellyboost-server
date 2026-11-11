@@ -72,6 +72,7 @@ public static class DiscoverServiceCollectionExtensions
         // each user's TMDB language; Jellyboost.Languages registers the real one later (the last registration wins)
         services.TryAddSingleton<Jellyboost.Abstractions.IUserMetadataLanguage>(Jellyboost.Abstractions.NullUserMetadataLanguage.Instance);
         services.AddSingleton<FeedService>();
+        services.AddSingleton<MissingService>();
         services.AddSingleton<Jellyboost.Abstractions.IDiscoverRequestRights, DiscoverRequestRights>();
         services.AddSingleton<NetflixTop10Service>();
         services.AddSingleton<CatalogSnapshotService>();

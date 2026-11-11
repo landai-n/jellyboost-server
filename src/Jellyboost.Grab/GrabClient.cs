@@ -33,9 +33,10 @@ public interface IGrabClient
     /// <param name="tmdbId">The TMDB id.</param>
     /// <param name="seasons">The seasons wanted (series); null for all.</param>
     /// <param name="requestedBy">Who asked.</param>
+    /// <param name="follow">A series: whether it follows new episodes afterwards; null leaves grab's default (follow).</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The title.</returns>
-    Task<GrabTitle> RequestTitleAsync(string kind, int tmdbId, IReadOnlyList<int>? seasons, string? requestedBy, CancellationToken ct);
+    Task<GrabTitle> RequestTitleAsync(string kind, int tmdbId, IReadOnlyList<int>? seasons, string? requestedBy, bool? follow, CancellationToken ct);
 
     /// <summary>Changes what is wanted (<c>PATCH /titles/{id}</c>).</summary>
     /// <param name="id">The title id.</param>
@@ -222,7 +223,7 @@ public sealed class GrabClient : IGrabClient
     }
 
     /// <inheritdoc />
-    public Task<GrabTitle> RequestTitleAsync(string kind, int tmdbId, IReadOnlyList<int>? seasons, string? requestedBy, CancellationToken ct)
+    public Task<GrabTitle> RequestTitleAsync(string kind, int tmdbId, IReadOnlyList<int>? seasons, string? requestedBy, bool? follow, CancellationToken ct)
     {
         var body = new JsonObject { ["kind"] = kind, ["tmdbId"] = tmdbId };
         if (seasons is { Count: > 0 })
@@ -233,6 +234,11 @@ public sealed class GrabClient : IGrabClient
         if (!string.IsNullOrWhiteSpace(requestedBy))
         {
             body["requestedBy"] = requestedBy;
+        }
+
+        if (follow is not null && kind == "series")
+        {
+            body["follow"] = follow.Value;
         }
 
         return RequireAsync<GrabTitle>(HttpMethod.Post, "titles", body, Slow, ct);
