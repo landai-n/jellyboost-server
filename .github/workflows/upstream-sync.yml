@@ -12,10 +12,6 @@ on:
     - cron: "0 6 * * 1" # every Monday; odd ISO weeks exit early in the gate job => effectively every 2 weeks
   workflow_dispatch:
     inputs:
-      force_cloud:
-        description: Use GitHub-hosted Ubuntu instead of a local VM
-        type: boolean
-        default: false
       tag:
         description: "Upstream tag to merge instead of the newest stable one (implies force)"
         required: false
@@ -55,12 +51,6 @@ env:
   # ---- end repo-specific ----
 
 jobs:
-  runner:
-    name: Select execution environment
-    uses: ./.github/workflows/runner-routing.yml
-    with:
-      force_cloud: ${{ inputs.force_cloud || false }}
-
   gate:
     name: Week-parity gate
     if: github.event_name != 'workflow_run'
@@ -91,9 +81,9 @@ jobs:
 
   sync:
     name: Sync newest stable upstream tag
-    needs: [runner, gate]
+    needs: gate
     if: needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.release)
-    runs-on: ${{ needs.runner.outputs.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read
@@ -154,9 +144,9 @@ jobs:
 
   canary:
     name: Canary (upstream master)
-    needs: [runner, gate]
+    needs: gate
     if: needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.canary)
-    runs-on: ${{ needs.runner.outputs.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -185,8 +175,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       startsWith(github.event.workflow_run.head_branch, 'sync/') &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    needs: runner
-    runs-on: ${{ needs.runner.outputs.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read
