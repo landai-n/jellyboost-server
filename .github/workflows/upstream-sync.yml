@@ -43,6 +43,8 @@ on:
 permissions: {}
 
 env:
+  # gh picks a remote named "upstream" as its default repo, and upstream-sync.sh adds one: pin gh to this repo.
+  GH_REPO: ${{ github.repository }}
   # ---- repo-specific (server) ----
   UPSTREAM_URL: https://github.com/jellyfin/jellyfin.git
   JB_BUILD_CMD: dotnet build Jellyfin.sln -c Release
