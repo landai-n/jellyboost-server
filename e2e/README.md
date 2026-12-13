@@ -2,7 +2,7 @@
 
 Runs any Jellyfin-compatible server image against synthetic media and checks API, web UI, playback and plugin compatibility.
 
-    ./e2e/run.sh [--image IMAGE] [--keep]     # default image: $JB_IMAGE or jellyfin/jellyfin:10.11.11
+    ./e2e/run.sh [--image IMAGE] [--keep]     # default image: $JB_IMAGE or jellyfin/jellyfin:12.4
 
 Steps: `media/generate.sh` (ffmpeg, local or `linuxserver/ffmpeg`; output in gitignored `.cache/media`) ->
 `docker compose up` -> `scripts/bootstrap.mjs` (startup wizard via API, random admin password in

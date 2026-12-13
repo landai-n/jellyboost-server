@@ -11,7 +11,7 @@ test.describe.configure({ mode: 'serial' });
 test('API: public info reports expected version', async ({ baseURL }) => {
   const r = await fetch(`${baseURL}/System/Info/Public`);
   const info = await r.json();
-  const expected = process.env.JB_EXPECT_VERSION || '10.11.11';
+  const expected = process.env.JB_EXPECT_VERSION || '12.4.0';
   expect(info.Version).toBe(expected);
   expect(info.StartupWizardCompleted).toBe(true);
 });
