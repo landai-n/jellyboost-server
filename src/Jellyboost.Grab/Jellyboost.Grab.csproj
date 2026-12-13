@@ -3,7 +3,7 @@
   <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
   <!-- The one client of the jellyboost-grab service (nas/jellyboost-grab), shared by Discover, Archive and Releases. -->
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- several small related types per file are fine here (the API models) -->

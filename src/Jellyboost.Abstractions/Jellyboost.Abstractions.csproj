@@ -4,7 +4,7 @@
   <!-- Dependency-free contracts that upstream projects (MediaBrowser.Controller and above) may reference, so a few upstream
        hooks can ask Jellyboost questions without a circular project reference. -->
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <RootNamespace>Jellyboost.Abstractions</RootNamespace>

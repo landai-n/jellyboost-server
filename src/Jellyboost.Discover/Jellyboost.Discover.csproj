@@ -2,7 +2,7 @@
 
   <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- ported code is not documented to StyleCop's standard: no XML doc file, so no SA0001 either -->

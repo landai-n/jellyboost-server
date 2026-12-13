@@ -3,7 +3,7 @@
   <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
   <!-- The service registry (services built around Jellyboost announce themselves in a shared folder) and the endpoints they call. -->
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);SA0001;SA1402;SA1649;SA1201</NoWarn>
