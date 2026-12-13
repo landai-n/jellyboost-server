@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { token, uiLogin } from './helpers';
+import { homeLibraryTile, token, uiLogin } from './helpers';
 
 // Jellyboost built-in archive (fork only). The server runs with JELLYBOOST_LTS_ROOT=/archives; that volume is also
 // mounted in the lts-watch sidecar, which logs every inotify event on it (open, access, modify, create, delete, ...).
@@ -316,7 +316,7 @@ test('browsing home and library lists opens nothing on LTS; a prewarm is the onl
 
   // UI: sign in, home, the movie and series library pages
   await uiLogin(page);
-  await expect(page.getByText('Archive Movies').first()).toBeVisible({ timeout: 30_000 });
+  await expect(homeLibraryTile(page, 'Archive Movies')).toBeVisible({ timeout: 30_000 });
   const views = await ok('/UserViews');
   const mv = views.Items.find((v: any) => v.Name === 'Archive Movies');
   const sv = views.Items.find((v: any) => v.Name === 'Archive Shows');

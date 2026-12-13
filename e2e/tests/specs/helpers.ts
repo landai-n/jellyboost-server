@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const creds: { baseUrl: string; username: string; password: string; viewer?: { username: string; password: string } } =
@@ -35,4 +35,13 @@ export async function uiLogin(page: Page, who: { username: string; password: str
   await page.fill('#txtManualPassword', who.password);
   await page.getByRole('button', { name: /sign in/i }).click();
   await page.waitForURL(/#\/home/, { timeout: 30_000 });
+}
+
+/**
+ * A library's tile in the home page's "My Media" row (the first home section by default). Not getByText(name): the navigation
+ * drawer lists the libraries too, hidden until it is opened, and which of the two comes first in the DOM depends on which
+ * loaded first.
+ */
+export function homeLibraryTile(page: Page, name: string): Locator {
+  return page.locator('#indexPage .card[data-type="CollectionFolder"]:visible').filter({ has: page.getByText(name, { exact: true }) });
 }
