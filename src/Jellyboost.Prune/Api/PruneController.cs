@@ -64,15 +64,18 @@ public partial class PruneController : ControllerBase
         var now = DateTime.UtcNow;
         var notices = await _service.GetVisibleNoticesAsync(userId, HttpContext.RequestAborted).ConfigureAwait(false);
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-        return new JellyboostPruneNotices { CanKeep = canKeep, Notices = notices.Select(n => Localize(Map(n, now, canKeep, false, forever), userId)).ToArray() };
+        return new JellyboostPruneNotices { CanKeep = canKeep, Notices = notices.Select(n => Localize(Map(n, now, canKeep, false, forever, userId), userId)).ToArray() };
     }
 
-    /// <summary>Keeps a title: it stays, and the next candidate takes its place with a fresh countdown.</summary>
+    /// <summary>
+    /// Keeps a title: it stays, and the next candidate takes its place with a fresh countdown. A non-administrator is sent only the
+    /// replacements they can see.
+    /// </summary>
     /// <param name="noticeId">The notice.</param>
-    /// <response code="200">Kept (or already kept).</response>
+    /// <response code="200">Kept, or already kept (<c>alreadyKept</c> true: nothing changed, the notice still names the first keeper).</response>
     /// <response code="403">The user may not keep titles.</response>
-    /// <response code="404">No such notice.</response>
-    /// <response code="409">The notice is no longer pending.</response>
+    /// <response code="404">No such notice, or one for a title the user cannot see.</response>
+    /// <response code="409">The notice is no longer pending (pruned, or withdrawn: space came back, or the title was kept forever).</response>
     /// <returns>The kept notice and the notices that replace it.</returns>
     [HttpPost("Notices/{noticeId}/Keep")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -86,8 +89,8 @@ public partial class PruneController : ControllerBase
             return Forbid();
         }
 
-        // nobody keeps what they cannot see (an administrator sees everything)
-        if (!IsAdministrator && (await _service.GetVisibleNoticesAsync(userId, HttpContext.RequestAborted).ConfigureAwait(false)).All(n => n.Id != noticeId))
+        // nobody keeps what they cannot see (an administrator sees everything); a notice no longer pending answers as it does to an administrator
+        if (!await CanSeeNoticeAsync(noticeId, userId).ConfigureAwait(false))
         {
             return NotFound();
         }
@@ -99,20 +102,24 @@ public partial class PruneController : ControllerBase
         {
             "kept" or "already-kept" => new JellyboostPruneKeepResult
             {
-                Kept = Localize(Map(result.Notice!, now, true, IsAdministrator, forever), userId),
-                Replacements = result.Replacements.Select(n => Localize(Map(n, now, true, IsAdministrator, forever), userId)).ToArray(),
+                Kept = Localize(Map(result.Notice!, now, true, IsAdministrator, forever, userId), userId),
+                AlreadyKept = result.Outcome == "already-kept",
+                Replacements = MapVisible(result.Replacements, userId, now, forever),
             },
             "not-found" => NotFound(),
             _ => Conflict("The title is no longer leaving."),
         };
     }
 
-    /// <summary>Undoes a keep: the title is announced again and the notices that replaced it are withdrawn. Only for a recent keep.</summary>
+    /// <summary>
+    /// Undoes a keep: the title is announced again and the notices that replaced it are withdrawn. Only for a keep of the last 24 hours,
+    /// and only by the person who kept it or an administrator.
+    /// </summary>
     /// <param name="noticeId">The notice.</param>
     /// <response code="200">Undone.</response>
     /// <response code="403">The user may not keep titles.</response>
-    /// <response code="404">No such notice.</response>
-    /// <response code="409">The notice is not kept, or was kept too long ago.</response>
+    /// <response code="404">No such notice, or one for a title the user cannot see.</response>
+    /// <response code="409">The notice is not kept, was kept over 24 hours ago, or was kept by someone else.</response>
     /// <returns>The notice, pending again.</returns>
     [HttpDelete("Notices/{noticeId}/Keep")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -126,11 +133,16 @@ public partial class PruneController : ControllerBase
             return Forbid();
         }
 
-        var result = await _service.UndoKeepAsync(noticeId, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (!await CanSeeNoticeAsync(noticeId, userId).ConfigureAwait(false))
+        {
+            return NotFound();
+        }
+
+        var result = await _service.UndoKeepAsync(noticeId, IsAdministrator ? null : userId, HttpContext.RequestAborted).ConfigureAwait(false);
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         return result.Outcome switch
         {
-            "undone" => Localize(Map(result.Notice!, DateTime.UtcNow, true, IsAdministrator, forever), userId),
+            "undone" => Localize(Map(result.Notice!, DateTime.UtcNow, true, IsAdministrator, forever, userId), userId),
             "not-found" => NotFound(),
             _ => Conflict("This title was not kept recently."),
         };
@@ -201,9 +213,12 @@ public partial class PruneController : ControllerBase
         return result;
     }
 
-    /// <summary>Keeps a title forever: pruning never deletes it (a series: all its seasons, future ones too). Notices announced for it are withdrawn.</summary>
+    /// <summary>
+    /// Keeps a title forever: pruning never deletes it (a series: all its seasons, future ones too). Notices announced for it are
+    /// withdrawn. A non-administrator is sent only the replacements they can see.
+    /// </summary>
     /// <param name="itemId">The title.</param>
-    /// <response code="200">Kept (or already kept).</response>
+    /// <response code="200">Kept, or already kept (<c>alreadyKept</c> true: nothing changed, <c>keptByName</c> and <c>keptAt</c> name the first keeper).</response>
     /// <response code="403">The user may not keep titles.</response>
     /// <response code="404">Not a movie, series, season or episode the user can see.</response>
     /// <returns>The state, with the notices that took the place of those withdrawn.</returns>
@@ -231,11 +246,16 @@ public partial class PruneController : ControllerBase
         }
 
         var forever = await _service.GetKeepForeverIdsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-        var now = DateTime.UtcNow;
-        return MapState(result.State, userId, result.Replacements.Select(n => Localize(Map(n, now, true, IsAdministrator, forever), userId)).ToArray());
+        var state = MapState(result.State, userId, MapVisible(result.Replacements, userId, DateTime.UtcNow, forever));
+        state.AlreadyKept = result.Outcome == "already";
+        return state;
     }
 
-    /// <summary>Lets a title be pruned again. A season kept through its series is released by releasing the series.</summary>
+    /// <summary>
+    /// Lets a title be pruned again. A season kept through its series is released by releasing the series. Anyone who may keep titles
+    /// and can see this one may release it, whoever kept it: the flag protects the library, not one person's wish, and the
+    /// administrators' list keeps who released it and when.
+    /// </summary>
     /// <param name="itemId">The title.</param>
     /// <response code="200">Released.</response>
     /// <response code="403">The user may not keep titles.</response>
@@ -407,6 +427,19 @@ public partial class PruneController : ControllerBase
         return notice;
     }
 
+    /// <summary>Whether the notice exists and, for a non-administrator, is for a title they can see (whatever the notice's state).</summary>
+    private async Task<bool> CanSeeNoticeAsync(Guid noticeId, Guid userId)
+    {
+        var notice = await _service.GetNoticeAsync(noticeId, HttpContext.RequestAborted).ConfigureAwait(false);
+        return notice is not null && (IsAdministrator || _service.FilterVisible(userId, [notice]).Count > 0);
+    }
+
+    /// <summary>Maps notices for the caller, leaving out for a non-administrator the ones for titles they cannot see.</summary>
+    private JellyboostPruneNotice[] MapVisible(IEnumerable<PruneNotice> notices, Guid userId, DateTime now, HashSet<Guid> forever)
+        => (IsAdministrator ? notices : _service.FilterVisible(userId, notices))
+            .Select(n => Localize(Map(n, now, true, IsAdministrator, forever, userId), userId))
+            .ToArray();
+
     private bool CanSee(MediaBrowser.Controller.Entities.BaseItem item, Guid userId)
         => IsAdministrator || (_users.GetUserById(userId) is { } user && item.IsVisibleStandalone(user));
 
@@ -420,6 +453,7 @@ public partial class PruneController : ControllerBase
         CanChange = _service.CanKeep(userId, IsAdministrator),
         KeptByName = s.Flag?.UserName,
         KeptAt = s.Flag?.CreatedAt,
+        KeptByYou = s.Flag is { } flag && flag.UserId.Equals(userId),
         Replacements = replacements,
     };
 
@@ -437,7 +471,7 @@ public partial class PruneController : ControllerBase
         Detail = u.Detail,
     };
 
-    private JellyboostPruneNotice Map(PruneNotice n, DateTime now, bool canKeep, bool admin, HashSet<Guid> forever) => new()
+    private JellyboostPruneNotice Map(PruneNotice n, DateTime now, bool canKeep, bool admin, HashSet<Guid> forever, Guid? caller = null) => new()
     {
         SeriesName = n.Kind == "season" ? (_libraryManager.GetItemById(n.ItemId) as Season)?.SeriesName : null,
         SeasonNumber = n.Kind == "season" ? (_libraryManager.GetItemById(n.ItemId) as Season)?.IndexNumber : null,
@@ -455,6 +489,7 @@ public partial class PruneController : ControllerBase
         ResolvedAt = n.ResolvedAt,
         ReplacesNoticeId = n.ReplacesNoticeId,
         ResolvedByName = admin ? n.ResolvedByName : null,
+        ResolvedByYou = caller is { } me && n.ResolvedBy is { } by && by.Equals(me),
         Reason = admin ? n.Reason : null,
         Note = admin ? n.Note : null,
         FreedBytes = admin ? n.FreedBytes : 0,
