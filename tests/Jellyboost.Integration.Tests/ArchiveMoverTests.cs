@@ -954,7 +954,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         var second = Fake(Path.Combine(root, "Alt Mover (2020)", "Alt Mover (2020) - 720p.mkv"), 41_002);
         await ScanAsync();
         var primary = Assert.IsType<Movie>(Library.FindByPath(first, false));
-        var alternate = Assert.IsType<Video>(Library.GetItemById(Assert.Single(Library.GetLocalAlternateVersionIds(primary))));
+        var alternate = Assert.IsAssignableFrom<Video>(Library.GetItemById(Assert.Single(Library.GetLocalAlternateVersionIds(primary))));
         await SeedStreamsAsync(primary);
         await SeedStreamsAsync(alternate);
         var client = await ClientAsync();

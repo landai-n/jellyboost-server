@@ -669,6 +669,11 @@ public class ItemPersistenceService : IItemPersistenceService
                             {
                                 newLinkedChildren.Add((childId, LinkedChildType.LocalAlternateVersion));
                             }
+                            else if (BaseItem.LibraryManager?.GetNewItemId(path, video.GetType()) is { } archivedId && Jellyboost.Abstractions.ArchiveGate.IsArchivedItem(archivedId))
+                            {
+                                // JELLYBOOST: an archived version's item has its LTS path; its id still comes from the library path
+                                newLinkedChildren.Add((archivedId, LinkedChildType.LocalAlternateVersion));
+                            }
                         }
                     }
                 }

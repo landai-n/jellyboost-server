@@ -159,7 +159,7 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
         await ScanAsync();
 
         var p = Assert.IsType<Movie>(Library.GetItemById(primary.Id));
-        var a = Assert.IsType<Video>(Library.GetItemById(alternate.Id));
+        var a = Assert.IsAssignableFrom<Video>(Library.GetItemById(alternate.Id));
         Assert.Equal(altStsPath, Assert.Single(p.LocalAlternateVersions)); // the alternate keeps its library path, so its id stays derivable
         Assert.Equal(rowP.LtsPath, p.Path);
         Assert.Equal(rowA.LtsPath, a.Path);
@@ -391,7 +391,7 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
 
         var primary = Assert.IsType<Movie>(Library.FindByPath(first, false));
         var alternateId = Assert.Single(Library.GetLocalAlternateVersionIds(primary));
-        var alternate = Assert.IsType<Video>(Library.GetItemById(alternateId));
+        var alternate = Assert.IsAssignableFrom<Video>(Library.GetItemById(alternateId));
         await SeedStreamsAsync(primary);
         await SeedStreamsAsync(alternate);
         return (root, primary, alternate);

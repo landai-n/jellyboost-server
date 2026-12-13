@@ -510,7 +510,7 @@ namespace MediaBrowser.Controller.Entities
                 }
 
                 // JELLYBOOST: alternate versions whose file is archived are not on STS but are still versions
-                var scannedAlternates = Jellyboost.Abstractions.ArchiveGate.KeepArchivedAlternates(LocalAlternateVersions, newVideo.LocalAlternateVersions, p => LibraryManager.GetNewItemId(p, typeof(Video)));
+                var scannedAlternates = Jellyboost.Abstractions.ArchiveGate.KeepArchivedAlternates(LocalAlternateVersions, newVideo.LocalAlternateVersions, p => LibraryManager.GetNewItemId(p, GetType())); // 12.x: an alternate's id comes from the primary's type
                 if (!LocalAlternateVersions.SequenceEqual(scannedAlternates, StringComparer.Ordinal))
                 {
                     LocalAlternateVersions = scannedAlternates;
@@ -653,6 +653,12 @@ namespace MediaBrowser.Controller.Entities
             // Check if the file still exists
             if (!FileSystem.FileExists(path))
             {
+                // JELLYBOOST: an archived version is not on STS but it is not gone either
+                if (Jellyboost.Abstractions.ArchiveGate.IsArchivedItem(id))
+                {
+                    return;
+                }
+
                 // File was removed - clean up any orphaned database entry
                 if (LibraryManager.GetItemById(id) is Video orphanedVideo && orphanedVideo.OwnerId.Equals(Id))
                 {
