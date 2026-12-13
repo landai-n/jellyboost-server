@@ -1,5 +1,8 @@
+using Jellyboost.Services.Api;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Jellyboost.Services;
 
@@ -10,7 +13,7 @@ public static class ServicesServiceCollectionExtensions
     public const string HttpClientName = "jellyboost-services";
 
     /// <summary>
-    /// Registers the registry and its hosted scan. The controller is found by the server in this assembly, which must be one of the
+    /// Registers the registry, its hosted scan and the guard on the Jellyboost named configurations. The controller is found by the server in this assembly, which must be one of the
     /// assemblies with parts. Safe to call from every feature that needs the registry.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -23,6 +26,8 @@ public static class ServicesServiceCollectionExtensions
         services.TryAddSingleton<IServiceRegistry>(sp => sp.GetRequiredService<ServiceRegistry>());
         services.TryAddSingleton<IUserLanguageList>(sp => new StoreLanguageList(sp.GetRequiredService<Jellyboost.Languages.UserLanguageStore>()));
         services.AddHostedService(sp => sp.GetRequiredService<ServiceRegistry>());
+        services.TryAddSingleton<JellyboostConfigurationGuard>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<MvcOptions>, JellyboostConfigurationGuard.Setup>());
         return services;
     }
 }
