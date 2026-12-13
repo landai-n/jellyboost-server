@@ -119,7 +119,8 @@ test('API: Recommendations answers (no watch history, no titles)', async ({ base
 
 test('API: admin endpoints require an administrator', async ({ baseURL }) => {
   // Discover's own (the config page's), then the other Jellyboost admin routes: jellyboost-grab's dashboard calls, the
-  // services list, and the archive, prune, languages and trailers status pages. Each is refused before it runs.
+  // services list, the archive, prune, languages and trailers status pages, and the Jellyboost named settings. Each is
+  // refused before it runs.
   const grabBody = { url: `${stubFromServer}/grab`, apiKey: 'e2e-grab-token' };
   for (const [method, path, body] of [
     ['GET', `${D}/Config/Effective`, undefined],
@@ -133,11 +134,21 @@ test('API: admin endpoints require an administrator', async ({ baseURL }) => {
     ['GET', '/Jellyboost/Prune/Log', undefined],
     ['GET', '/Jellyboost/Languages/Status', undefined],
     ['GET', '/Jellyboost/Trailers/Status', undefined],
+    // upstream answers any signed-in user on its own named settings; the Jellyboost ones hold the grab and TMDB tokens
+    ['GET', '/System/Configuration/jellyboost-grab', undefined],
+    ['GET', '/System/Configuration/jellyboost-discover', undefined],
+    ['GET', '/System/Configuration/jellyboost-archive', undefined],
+    ['GET', '/System/Configuration/jellyboost-prune', undefined],
+    ['GET', '/System/Configuration/jellyboost-trailers', undefined],
+    ['GET', '/System/Configuration/JELLYBOOST-GRAB', undefined],
   ] as const) {
     expect((await call(baseURL!, path, { tok: viewerTok, method, body })).status, `viewer ${method} ${path}`).toBe(403);
     expect((await call(baseURL!, path, { tok: null, method, body })).status, `anonymous ${method} ${path}`).toBe(401);
   }
   expect(await grabWrites(), 'nothing refused reached jellyboost-grab').toEqual([]);
+  // an upstream key still answers a non-administrator, as on a stock server
+  expect((await call(baseURL!, '/System/Configuration/network', { tok: viewerTok })).status).toBe(200);
+  expect((await call(baseURL!, '/System/Configuration/jellyboost-grab')).json.Token).toBe('e2e-grab-token');
   const eff = await call(baseURL!, `${D}/Config/Effective`);
   expect(eff.status).toBe(200);
   expect(eff.json.services.map((s: any) => s.ProviderId ?? s.providerId)).toEqual([8, 119]);
