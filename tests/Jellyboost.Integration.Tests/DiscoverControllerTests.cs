@@ -124,7 +124,7 @@ public sealed class DiscoverControllerTests : IClassFixture<JellyfinApplicationF
         using var http = await AuthenticatedClientAsync();
         var server = _factory.Server;
         using var socket = await server.CreateWebSocketClient().ConnectAsync(
-            new UriBuilder(server.BaseAddress) { Scheme = "ws", Path = "websocket", Query = "api_key=" + _token }.Uri,
+            new UriBuilder(server.BaseAddress) { Scheme = "ws", Path = "websocket", Query = "ApiKey=" + _token }.Uri,
             CancellationToken.None);
 
         var start = Encoding.UTF8.GetBytes("{\"MessageType\":\"JellyboostDiscoverLiveStart\",\"Data\":" + startData + "}");
