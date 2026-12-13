@@ -138,11 +138,16 @@ public class ArchiveFactory : JellyfinApplicationFactory
     }
 
     internal ArchiveFactory(ArchiveFactoryOptions options)
+        : this(options, options.Root ?? NewRoot())
+    {
+    }
+
+    // The data directory sits under Root, so a test can start a second host on the same data
+    private ArchiveFactory(ArchiveFactoryOptions options, string root)
+        : base(Path.Combine(root, "data"))
     {
         _enabled = options.Enabled;
-        Root = options.Root ?? (Environment.GetEnvironmentVariable("JB_TEST_ROOT") is { Length: > 0 } r
-            ? Path.Combine(r, "jb-" + Guid.NewGuid().ToString("N")[..8])
-            : Path.Combine(Path.GetTempPath(), "jb-archive-" + Guid.NewGuid().ToString("N")[..8]));
+        Root = root;
         Sts = Path.Combine(Root, "sts");
 
         // LTS can be a separate mount (docker --tmpfs /jb-lts:rw,strictatime) so that atime exposes plain System.IO reads too
@@ -174,10 +179,12 @@ public class ArchiveFactory : JellyfinApplicationFactory
 
     public AccessLog Log { get; }
 
+    private static string NewRoot() => Environment.GetEnvironmentVariable("JB_TEST_ROOT") is { Length: > 0 } r
+        ? Path.Combine(r, "jb-" + Guid.NewGuid().ToString("N")[..8])
+        : Path.Combine(Path.GetTempPath(), "jb-archive-" + Guid.NewGuid().ToString("N")[..8]);
+
     /// <summary>Gets or sets the access token of the admin user, once the startup wizard was completed.</summary>
     public string? Token { get; set; }
-
-    protected override string DataRoot => Path.Combine(Root, "data");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
