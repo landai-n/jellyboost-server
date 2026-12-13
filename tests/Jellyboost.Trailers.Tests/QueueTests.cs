@@ -361,7 +361,8 @@ public class TrailerServiceTests
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (order.Count < 4)
         {
-            order.Add(fetcher.Stored.Take(cts.Token));
+            // waits off the test's thread: xunit v3 runs the test on a pool thread, and blocking it starves the work it waits for
+            order.Add(await Task.Run(() => fetcher.Stored.Take(cts.Token)));
         }
 
         Assert.Equal(new[] { movies[0].Id, movies[3].Id, movies[1].Id, movies[2].Id }, order);
