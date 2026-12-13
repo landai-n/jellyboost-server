@@ -442,7 +442,7 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
         var itemsWithPaths = context.BaseItems
             .Where(b => b.Path != null && b.Path != string.Empty)
             .Where(b => !b.IsFolder && !b.IsVirtualItem)
-            .Select(b => new { b.Id, b.Path })
+            .Select(b => new { b.Id, b.Path, b.ParentId })
             .ToList();
 
         var internalMetadataPath = _appPaths.InternalMetadataPath;
@@ -463,6 +463,7 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
         var itemsInMissingLibraries = GetItemsInMissingLibraries(context, virtualFolders);
         var skippedMissingLibraryItems = 0;
         var skippedArchivedItems = 0; // JELLYBOOST
+        var skippedParentlessItems = 0; // JELLYBOOST
 
         var staleIds = new List<Guid>();
         var checkedCount = 0;
@@ -517,6 +518,12 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
                     // Its library is the thing that went missing, not its media path.
                     skippedMissingLibraryItems++;
                 }
+                else if (item.ParentId is null && (File.Exists(path) || Directory.Exists(path)))
+                {
+                    // JELLYBOOST: an item in no folder, whose file is there, was never part of a library: a plugin's own
+                    // item (Local Intros registers its intro videos this way, outside every library location)
+                    skippedParentlessItems++;
+                }
                 else if (canRemoveUnrootedItems)
                 {
                     _logger.LogDebug("Removing item {ItemId}: path {Path} is outside every library location.", item.Id, path);
@@ -535,6 +542,11 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
         if (skippedArchivedItems > 0)
         {
             _logger.LogInformation("Keeping {Count} archived items, whose files are on the archive disk.", skippedArchivedItems); // JELLYBOOST
+        }
+
+        if (skippedParentlessItems > 0)
+        {
+            _logger.LogInformation("Keeping {Count} items outside every library location that are in no folder and whose file is there (plugin items).", skippedParentlessItems); // JELLYBOOST
         }
 
         if (skippedMissingLibraryItems > 0)

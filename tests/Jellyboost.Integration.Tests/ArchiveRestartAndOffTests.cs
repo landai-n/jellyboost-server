@@ -139,6 +139,12 @@ public sealed class ArchiveRestartAndOffTests
         var row = await h.Mover.ArchiveFileAsync(new ArchiveFileRequest(archivedFile, lib, [archived.Id]), CancellationToken.None);
         Assert.Equal(row.LtsPath, h.Lib.GetItemById(archived.Id)!.Path);
 
+        // a plugin's own item, as Local Intros registers its intro videos: no folder, outside every library location
+        var introFile = Harness.MakeFake(Path.Combine(f.Root, "intros", "intro.mp4"), 3333);
+        var intro = new Video { Name = "intro", Path = introFile, Id = h.Lib.GetNewItemId(introFile, typeof(Video)) };
+        h.Lib.CreateItem(intro, null);
+        Assert.NotNull(h.Lib.GetItemById(intro.Id));
+
         ArchiveGate.Current = NullArchiveInventory.Instance; // as while migrations run: the hosted services have not started
         try
         {
@@ -153,6 +159,7 @@ public sealed class ArchiveRestartAndOffTests
 
         Assert.NotNull(h.Lib.GetItemById(archived.Id));
         Assert.NotNull(h.Lib.GetItemById(kept.Id));
+        Assert.NotNull(h.Lib.GetItemById(intro.Id));
     }
 
     private sealed class Harness : ArchiveTestBase
