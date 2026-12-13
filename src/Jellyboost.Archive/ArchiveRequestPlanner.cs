@@ -213,8 +213,8 @@ public sealed class ArchiveRequestPlanner
     {
         var primary = PrimaryOf(video);
         var versions = new List<Video> { primary };
-        versions.AddRange(primary.GetLocalAlternateVersionIds().Select(id => _libraryManager.GetItemById(id)).OfType<Video>());
-        versions.AddRange(primary.GetLinkedAlternateVersions());
+        versions.AddRange(_libraryManager.GetLocalAlternateVersionIds(primary).Select(id => _libraryManager.GetItemById(id)).OfType<Video>());
+        versions.AddRange(_libraryManager.GetLinkedAlternateVersions(primary));
         var files = new List<PlannedFile>();
         foreach (var v in versions.DistinctBy(v => v.Id))
         {
@@ -237,7 +237,7 @@ public sealed class ArchiveRequestPlanner
             return owner;
         }
 
-        return !string.IsNullOrEmpty(video.PrimaryVersionId) && _libraryManager.GetItemById(video.PrimaryVersionId) is Video p ? p : video;
+        return video.PrimaryVersionId is { } primaryId && _libraryManager.GetItemById(primaryId) is Video p ? p : video;
     }
 
     private string? LibraryRootOf(BaseItem item)

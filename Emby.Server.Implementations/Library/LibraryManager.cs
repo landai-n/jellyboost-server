@@ -475,7 +475,7 @@ namespace Emby.Server.Implementations.Library
                 var missingAlternates = new List<Video>();
                 foreach (var alt in allAlternateVersions)
                 {
-                    if (!string.IsNullOrEmpty(alt.Path) && !_fileSystem.FileExists(alt.Path))
+                    if (!string.IsNullOrEmpty(alt.Path) && !_fileSystem.FileExists(alt.Path) && !Jellyboost.Abstractions.ArchiveGate.IsArchivedItem(alt.Id)) // JELLYBOOST: an archived version is not missing
                     {
                         missingAlternates.Add(alt);
                     }

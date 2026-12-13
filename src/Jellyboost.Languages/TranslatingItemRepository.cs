@@ -3,9 +3,9 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -65,44 +65,20 @@ public sealed class TranslatingItemRepository : IItemRepository
     public IReadOnlyList<Guid> GetItemIdsList(InternalItemsQuery filter)
         => Plan(filter) is { } plan && Order(filter, plan) is { } ordered ? ordered.Page : _inner.GetItemIdsList(filter);
 
-    /// <inheritdoc />
-    public int GetCount(InternalItemsQuery filter)
-    {
-        // sorting alone does not change the count; the A-Z filters and search do
-        if (Plan(filter) is { } plan && (plan.Filters || plan.Search is not null) && Order(filter, plan) is { } ordered)
-        {
-            return ordered.Total;
-        }
-
-        return _inner.GetCount(filter);
-    }
-
-    /// <inheritdoc />
-    public void DeleteItem(params IReadOnlyList<Guid> ids) => _inner.DeleteItem(ids);
-
-    /// <inheritdoc />
-    public void SaveItems(IReadOnlyList<BaseItem> items, CancellationToken cancellationToken) => _inner.SaveItems(items, cancellationToken);
-
-    /// <inheritdoc />
-    public void SaveImages(BaseItem item) => _inner.SaveImages(item);
-
-    /// <inheritdoc />
-    public Task ReattachUserDataAsync(BaseItem item, CancellationToken cancellationToken) => _inner.ReattachUserDataAsync(item, cancellationToken);
+    /// <summary>
+    /// The number of items once the A–Z filters and search run on the titles the user reads, or null when upstream's count
+    /// holds (sorting alone does not change it). Used by <see cref="TranslatingItemCountService"/>.
+    /// </summary>
+    /// <param name="filter">The query.</param>
+    /// <returns>The count, or null.</returns>
+    internal int? TranslatedCount(InternalItemsQuery filter)
+        => Plan(filter) is { } plan && (plan.Filters || plan.Search is not null) && Order(filter, plan) is { } ordered ? ordered.Total : null;
 
     /// <inheritdoc />
     public BaseItem RetrieveItem(Guid id) => _inner.RetrieveItem(id);
 
     /// <inheritdoc />
     public IReadOnlyList<BaseItem> GetLatestItemList(InternalItemsQuery filter, CollectionType collectionType) => _inner.GetLatestItemList(filter, collectionType);
-
-    /// <inheritdoc />
-    public IReadOnlyList<string> GetNextUpSeriesKeys(InternalItemsQuery filter, DateTime dateCutoff) => _inner.GetNextUpSeriesKeys(filter, dateCutoff);
-
-    /// <inheritdoc />
-    public void UpdateInheritedValues() => _inner.UpdateInheritedValues();
-
-    /// <inheritdoc />
-    public ItemCounts GetItemCounts(InternalItemsQuery filter) => _inner.GetItemCounts(filter);
 
     /// <inheritdoc />
     public QueryResult<(BaseItem Item, ItemCounts ItemCounts)> GetGenres(InternalItemsQuery filter) => _inner.GetGenres(filter);
@@ -132,6 +108,15 @@ public sealed class TranslatingItemRepository : IItemRepository
     public IReadOnlyList<string> GetGenreNames() => _inner.GetGenreNames();
 
     /// <inheritdoc />
+    public IReadOnlyList<string> GetMediaStreamLanguages(InternalItemsQuery filter, MediaStreamType mediaStreamType) => _inner.GetMediaStreamLanguages(filter, mediaStreamType);
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> GetTagNames(InternalItemsQuery filter) => _inner.GetTagNames(filter);
+
+    /// <inheritdoc />
+    public QueryFiltersLegacy GetQueryFiltersLegacy(InternalItemsQuery filter) => _inner.GetQueryFiltersLegacy(filter);
+
+    /// <inheritdoc />
     public IReadOnlyList<string> GetAllArtistNames() => _inner.GetAllArtistNames();
 
     /// <inheritdoc />
@@ -139,9 +124,6 @@ public sealed class TranslatingItemRepository : IItemRepository
 
     /// <inheritdoc />
     public bool GetIsPlayed(User user, Guid id, bool recursive) => _inner.GetIsPlayed(user, id, recursive);
-
-    /// <inheritdoc />
-    public IReadOnlyDictionary<string, MusicArtist[]> FindArtists(IReadOnlyList<string> artistNames) => _inner.FindArtists(artistNames);
 
     /// <summary>What this class takes over in a query, or null when it goes straight through.</summary>
     internal QueryPlan? Plan(InternalItemsQuery filter)

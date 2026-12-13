@@ -57,9 +57,9 @@ public sealed class TranslatingDtoService : IDtoService
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<BaseItemDto> GetBaseItemDtos(IReadOnlyList<BaseItem> items, DtoOptions options, User? user = null, BaseItem? owner = null)
+    public IReadOnlyList<BaseItemDto> GetBaseItemDtos(IReadOnlyList<BaseItem> items, DtoOptions options, User? user = null, BaseItem? owner = null, bool skipVisibilityCheck = false)
     {
-        var dtos = _inner.GetBaseItemDtos(items, options, user, owner);
+        var dtos = _inner.GetBaseItemDtos(items, options, user, owner, skipVisibilityCheck);
         if (LanguageOf(user) is { } language && dtos.Count == items.Count)
         {
             for (var i = 0; i < dtos.Count; i++)

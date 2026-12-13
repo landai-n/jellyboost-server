@@ -540,7 +540,8 @@ namespace MediaBrowser.Controller.Entities
             // Clean up LocalAlternateVersions - remove paths that no longer exist
             if (LocalAlternateVersions.Length > 0)
             {
-                var validPaths = LocalAlternateVersions.Where(FileSystem.FileExists).ToArray();
+                // JELLYBOOST: an archived version's file is not on STS but it is still a version
+                var validPaths = LocalAlternateVersions.Where(p => FileSystem.FileExists(p) || Jellyboost.Abstractions.ArchiveGate.IsArchivedItem(LibraryManager.GetNewItemId(p, GetType()))).ToArray();
                 if (validPaths.Length != LocalAlternateVersions.Length)
                 {
                     LocalAlternateVersions = validPaths;

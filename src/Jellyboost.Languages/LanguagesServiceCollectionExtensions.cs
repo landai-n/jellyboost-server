@@ -19,8 +19,8 @@ namespace Jellyboost.Languages;
 public static class LanguagesServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the per-user languages and wraps upstream's <see cref="IDtoService"/> and <see cref="IItemRepository"/>.
-    /// Must run <b>after</b> the server registered those two (after <c>base.RegisterServices</c> in <c>CoreAppHost</c>). The
+    /// Registers the per-user languages and wraps upstream's <see cref="IDtoService"/>, <see cref="IItemRepository"/> and
+    /// <see cref="IItemCountService"/>. Must run <b>after</b> the server registered those (after <c>base.RegisterServices</c> in <c>CoreAppHost</c>). The
     /// controller and the scheduled task are found by the server in this assembly, which must be one of the assemblies with
     /// parts. Also adds the global filter that translates <c>/Search/Hints</c>, and offers the translated names to the other
     /// features (<see cref="IUserItemNames"/>, replacing the null one).
@@ -73,6 +73,10 @@ public static class LanguagesServiceCollectionExtensions
             sp.GetRequiredService<TranslationIndex>(),
             sp.GetRequiredService<IDbContextFactory<JellyfinDbContext>>(),
             sp.GetRequiredService<ILogger<TranslatingItemRepository>>()));
+        // 12.x counts items in its own service: keep the count in step with the translated list
+        Decorate<IItemCountService>(services, (sp, inner) => new TranslatingItemCountService(
+            inner,
+            (TranslatingItemRepository)sp.GetRequiredService<IItemRepository>()));
         return services;
     }
 
