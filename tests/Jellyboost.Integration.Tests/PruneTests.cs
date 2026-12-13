@@ -782,6 +782,213 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
     }
 
     [Fact]
+    public async Task Api_KeepAndKeepForever_ReplacementsOnlyCarryTitlesTheUserCanSee()
+    {
+        var visible = await MakeMoviesAsync("pr-mv-leak-a", ["LeakA (2001)"]);
+        var hidden = await MakeMoviesAsync("pr-mv-leak-b", ["LeakB1 (2002)", "LeakB2 (2003)", "LeakB3 (2004)", "LeakB4 (2005)", "LeakB5 (2006)", "LeakB6 (2007)"]);
+        await AgeAsync(visible[0].Item, 400); // the oldest: announced first
+        for (var i = 0; i < hidden.Count; i++)
+        {
+            await AgeAsync(hidden[i].Item, 390 - (i * 10));
+        }
+
+        var hiddenIds = hidden.Select(m => m.Item.Id).ToHashSet();
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 90_000, ltsFree: 90_000); // 120 KB short: three titles, and two of them are not enough once one is kept
+        await Prune.RunAsync(false, CancellationToken.None);
+        var admin = await CamelClientAsync();
+        using var limited = await NewUserAsync(admin, "prune-leak-user");
+        var before = AllMayKeep();
+        try
+        {
+            await RestrictAsync("prune-leak-user", FolderOf(visible[0].Item));
+            var own = Assert.Single((await GetJsonAsync(limited, "/Jellyboost/Prune/Notices")).GetProperty("notices").EnumerateArray());
+            var noticeId = own.GetProperty("id").GetString().ToGuid();
+            Assert.Equal(visible[0].Item.Id, own.GetProperty("itemId").GetString().ToGuid());
+
+            // the restricted user keeps it: a replacement is announced in the library they cannot see, and they are not told of it
+            var (status, kept) = await PostJsonAsync(limited, $"/Jellyboost/Prune/Notices/{noticeId}/Keep");
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.False(kept.GetProperty("alreadyKept").GetBoolean());
+            Assert.True(kept.GetProperty("kept").GetProperty("resolvedByYou").GetBoolean());
+            Assert.Equal(0, kept.GetProperty("replacements").GetArrayLength());
+            var announced = (await Notices.PendingAsync(CancellationToken.None)).Where(n => n.ReplacesNoticeId == noticeId).ToList();
+            Assert.NotEmpty(announced);
+            Assert.All(announced, n => Assert.Contains(n.ItemId, hiddenIds));
+
+            // undone by the same user; an administrator who keeps it is told of the replacement
+            using (var undo = await limited.DeleteAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep"))
+            {
+                Assert.Equal(HttpStatusCode.OK, undo.StatusCode);
+            }
+
+            var (adminStatus, adminKept) = await PostJsonAsync(admin, $"/Jellyboost/Prune/Notices/{noticeId}/Keep");
+            Assert.Equal(HttpStatusCode.OK, adminStatus);
+            Assert.NotEqual(0, adminKept.GetProperty("replacements").GetArrayLength());
+            Assert.All(adminKept.GetProperty("replacements").EnumerateArray(), r => Assert.Contains(r.GetProperty("itemId").GetString().ToGuid(), hiddenIds));
+            using (var undo = await admin.DeleteAsync($"/Jellyboost/Prune/Notices/{noticeId}/Keep"))
+            {
+                Assert.Equal(HttpStatusCode.OK, undo.StatusCode);
+            }
+
+            // keep forever: the same rule for the notices that take the place of the withdrawn one
+            var (kfStatus, kf) = await PostJsonAsync(limited, $"/Jellyboost/Prune/KeepForever/{visible[0].Item.Id}");
+            Assert.Equal(HttpStatusCode.OK, kfStatus);
+            Assert.True(kf.GetProperty("kept").GetBoolean());
+            Assert.Equal(0, kf.GetProperty("replacements").GetArrayLength());
+            Assert.Contains(await Notices.PendingAsync(CancellationToken.None), n => n.ReplacesNoticeId == noticeId && hiddenIds.Contains(n.ItemId));
+
+            var target = (await Notices.PendingAsync(CancellationToken.None)).First(n => hiddenIds.Contains(n.ItemId));
+            var (adminKfStatus, adminKf) = await PostJsonAsync(admin, $"/Jellyboost/Prune/KeepForever/{target.ItemId}");
+            Assert.Equal(HttpStatusCode.OK, adminKfStatus);
+            Assert.NotEqual(0, adminKf.GetProperty("replacements").GetArrayLength());
+            Assert.All(adminKf.GetProperty("replacements").EnumerateArray(), r => Assert.Contains(r.GetProperty("itemId").GetString().ToGuid(), hiddenIds));
+        }
+        finally
+        {
+            RestoreMayKeep(before);
+        }
+    }
+
+    [Fact]
+    public async Task Api_UndoKeep_OnlyByTheKeeperOrAnAdministrator_AndASecondKeepReportsAlreadyKept()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-owner", ["Own1 (2001)", "Own2 (2002)", "Own3 (2003)", "Own4 (2004)"]);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            await AgeAsync(movies[i].Item, 400 - (i * 10));
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 99_500, ltsFree: 99_500);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var admin = await CamelClientAsync();
+        using var a = await NewUserAsync(admin, "prune-keeper-a");
+        using var b = await NewUserAsync(admin, "prune-keeper-b");
+        var aId = Users.GetUserByName("prune-keeper-a")!.Id;
+        var before = AllMayKeep();
+        try
+        {
+            var noticeId = (await Notices.PendingAsync(CancellationToken.None)).Single(n => n.ItemId == movies[0].Item.Id).Id;
+            var url = $"/Jellyboost/Prune/Notices/{noticeId}/Keep";
+
+            // A keeps it
+            var (status, first) = await PostJsonAsync(a, url);
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.False(first.GetProperty("alreadyKept").GetBoolean());
+            Assert.True(first.GetProperty("kept").GetProperty("resolvedByYou").GetBoolean());
+            Assert.Equal(1, first.GetProperty("replacements").GetArrayLength());
+
+            // B keeps it too: already kept, nothing changes, the notice still names A
+            var (status2, second) = await PostJsonAsync(b, url);
+            Assert.Equal(HttpStatusCode.OK, status2);
+            Assert.True(second.GetProperty("alreadyKept").GetBoolean());
+            Assert.False(second.GetProperty("kept").GetProperty("resolvedByYou").GetBoolean());
+            Assert.Equal("kept", second.GetProperty("kept").GetProperty("state").GetString());
+            Assert.Equal(first.GetProperty("kept").GetProperty("resolvedAt").GetDateTime(), second.GetProperty("kept").GetProperty("resolvedAt").GetDateTime());
+            Assert.Equal(0, second.GetProperty("replacements").GetArrayLength());
+            var stored = (await Notices.GetAsync(noticeId, CancellationToken.None))!;
+            Assert.Equal(aId, stored.ResolvedBy);
+            Assert.Equal("prune-keeper-a", stored.ResolvedByName);
+
+            // B may not undo A's keep
+            using (var refused = await b.DeleteAsync(url))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+                Assert.Contains("This title was not kept recently.", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+
+            Assert.Equal(PruneNotice.Kept, (await Notices.GetAsync(noticeId, CancellationToken.None))!.State);
+
+            // A may
+            using (var undone = await a.DeleteAsync(url))
+            {
+                Assert.Equal(HttpStatusCode.OK, undone.StatusCode);
+                Assert.Equal("pending", JsonDocument.Parse(await undone.Content.ReadAsStringAsync()).RootElement.GetProperty("state").GetString());
+            }
+
+            // an administrator may undo anyone's keep
+            Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync(a, url)).Status);
+            using (var undone = await admin.DeleteAsync(url))
+            {
+                Assert.Equal(HttpStatusCode.OK, undone.StatusCode);
+                Assert.Equal("pending", JsonDocument.Parse(await undone.Content.ReadAsStringAsync()).RootElement.GetProperty("state").GetString());
+            }
+
+            // a user who cannot see the title gets 404, as Keep answers
+            Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync(a, url)).Status);
+            await RestrictAsync("prune-keeper-b");
+            using (var hidden = await b.DeleteAsync(url))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+            }
+
+            Assert.Equal(HttpStatusCode.NotFound, (await PostJsonAsync(b, url)).Status);
+            using (var unknown = await a.DeleteAsync($"/Jellyboost/Prune/Notices/{Guid.NewGuid()}/Keep"))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+            }
+
+            Assert.Equal(PruneNotice.Kept, (await Notices.GetAsync(noticeId, CancellationToken.None))!.State);
+        }
+        finally
+        {
+            RestoreMayKeep(before);
+        }
+    }
+
+    [Fact]
+    public async Task Api_Keep_AfterKeepForeverWithdrewTheNotice_ConflictForAnyoneWhoCanSeeIt_NotFoundOtherwise()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-gone", ["Gone1 (2001)", "Gone2 (2002)", "Gone3 (2003)", "Gone4 (2004)"]);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            await AgeAsync(movies[i].Item, 400 - (i * 10));
+        }
+
+        SetConfig(c => c.Enabled = true);
+        SetSpace(stsFree: 99_500, ltsFree: 99_500);
+        await Prune.RunAsync(false, CancellationToken.None);
+        var admin = await CamelClientAsync();
+        using var seer = await NewUserAsync(admin, "prune-gone-seer");
+        using var blind = await NewUserAsync(admin, "prune-gone-blind");
+        var before = AllMayKeep();
+        try
+        {
+            await RestrictAsync("prune-gone-blind");
+            var noticeId = (await Notices.PendingAsync(CancellationToken.None)).Single(n => n.ItemId == movies[0].Item.Id).Id;
+            Assert.Equal("set", (await Prune.SetKeepForeverAsync(movies[0].Item.Id, Admin.Id, CancellationToken.None)).Outcome);
+            Assert.Equal(PruneNotice.CancelledBySystem, (await Notices.GetAsync(noticeId, CancellationToken.None))!.State);
+            var url = $"/Jellyboost/Prune/Notices/{noticeId}/Keep";
+
+            using (var conflict = await admin.PostAsync(url, null))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+            }
+
+            using (var conflict = await seer.PostAsync(url, null))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+                Assert.Contains("The title is no longer leaving.", await conflict.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+
+            using (var notVisible = await blind.PostAsync(url, null))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, notVisible.StatusCode);
+            }
+
+            using (var missing = await seer.PostAsync($"/Jellyboost/Prune/Notices/{Guid.NewGuid()}/Keep", null))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            }
+        }
+        finally
+        {
+            RestoreMayKeep(before);
+        }
+    }
+
+    [Fact]
     public async Task Seasons_AreAnnouncedAndPruned_NewestSeasonLast()
     {
         var shows = await MakeSeriesAsync("pr-tv-prune", [("Prune Show", [2, 2])], 60_000); // a season is 120 KB
@@ -1054,6 +1261,55 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
     }
 
     [Fact]
+    public async Task KeepForever_Api_AlreadyKept_KeptByYou_AndAnyoneWhoMayKeepReleasesAnothersFlag()
+    {
+        var movies = await MakeMoviesAsync("pr-mv-kfown", ["Kown1 (2001)", "Kown2 (2002)"]);
+        SetConfig(c => c.Enabled = true);
+        SetSpace(freePercent: 50);
+        var admin = await CamelClientAsync();
+        using var a = await NewUserAsync(admin, "keep-owner-a");
+        using var b = await NewUserAsync(admin, "keep-owner-b");
+        var before = AllMayKeep();
+        try
+        {
+            var url = $"/Jellyboost/Prune/KeepForever/{movies[0].Item.Id}";
+            var (status, set) = await PostJsonAsync(a, url);
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.True(set.GetProperty("kept").GetBoolean());
+            Assert.False(set.GetProperty("alreadyKept").GetBoolean());
+            Assert.True(set.GetProperty("keptByYou").GetBoolean());
+
+            // B sets it too: already kept, by A
+            var (status2, again) = await PostJsonAsync(b, url);
+            Assert.Equal(HttpStatusCode.OK, status2);
+            Assert.True(again.GetProperty("alreadyKept").GetBoolean());
+            Assert.False(again.GetProperty("keptByYou").GetBoolean());
+            Assert.Equal("keep-owner-a", again.GetProperty("keptByName").GetString());
+            Assert.Equal(set.GetProperty("keptAt").GetDateTime(), again.GetProperty("keptAt").GetDateTime());
+
+            // reads carry who kept it, never alreadyKept
+            var read = await GetJsonAsync(a, url);
+            Assert.True(read.GetProperty("keptByYou").GetBoolean());
+            Assert.False(read.GetProperty("alreadyKept").GetBoolean());
+
+            // the rule as it stands: anyone who may keep titles and can see this one releases it, whoever kept it
+            using (var released = await b.DeleteAsync(url))
+            {
+                Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+                Assert.False(JsonDocument.Parse(await released.Content.ReadAsStringAsync()).RootElement.GetProperty("kept").GetBoolean());
+            }
+
+            var history = Assert.Single(await Prune.GetKeepForeverAsync(CancellationToken.None));
+            Assert.Equal("keep-owner-a", history.UserName);
+            Assert.Equal("keep-owner-b", history.RemovedByName);
+        }
+        finally
+        {
+            RestoreMayKeep(before);
+        }
+    }
+
+    [Fact]
     public async Task KeepForever_Batch_States_Visibility_InheritedSeasons_Rights_UnknownIds_AndCap()
     {
         var movies = await MakeMoviesAsync("pr-mv-kfb", ["Kb1 (2001)", "Kb2 (2002)"]);
@@ -1155,6 +1411,47 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
         var client = await ClientAsync();
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json; profile=\"CamelCase\"");
         return client;
+    }
+
+    private async Task<HttpClient> NewUserAsync(HttpClient admin, string name)
+    {
+        using (var created = await admin.PostAsJsonAsync("/Users/New", new { Name = name, Password = name + "-pw" }))
+        {
+            Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        }
+
+        return await LoginAsync(name, name + "-pw");
+    }
+
+    /// <summary>Limits a user to the given libraries (none: no library at all).</summary>
+    private async Task RestrictAsync(string name, params Guid[] folders)
+    {
+        var user = Users.GetUserByName(name)!;
+        user.SetPermission(PermissionKind.EnableAllFolders, false);
+        user.SetPreference(PreferenceKind.EnabledFolders, folders);
+        await Users.UpdateUserAsync(user);
+    }
+
+    private Guid FolderOf(BaseItem item) => Library.GetCollectionFolders(item).First().Id;
+
+    private JellyboostDiscoverConfiguration DiscoverConfig
+        => _f.Services.GetRequiredService<IServerConfigurationManager>().GetConfiguration<JellyboostDiscoverConfiguration>(JellyboostDiscoverConfiguration.Key);
+
+    /// <summary>Lets everybody request in Discover, hence keep titles; returns what to put back.</summary>
+    private List<string> AllMayKeep()
+    {
+        var before = DiscoverConfig.RequestUsers.ToList();
+        DiscoverConfig.RequestUsers = [];
+        return before;
+    }
+
+    private void RestoreMayKeep(List<string> before) => DiscoverConfig.RequestUsers = before;
+
+    private static async Task<(HttpStatusCode Status, JsonElement Json)> PostJsonAsync(HttpClient client, string url)
+    {
+        using var response = await client.PostAsync(url, null);
+        var body = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, response.IsSuccessStatusCode ? JsonDocument.Parse(body).RootElement.Clone() : default);
     }
 
     private async Task<HttpClient> LoginAsync(string name, string password)
