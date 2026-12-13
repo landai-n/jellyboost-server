@@ -1,23 +1,20 @@
 #!/usr/bin/env node
-// Fork only (JB_FORK=1): points Jellyboost Discover at the TMDB/Radarr/Sonarr stub and creates a non-admin user.
+// Fork only (JB_FORK=1): points Jellyboost Discover at the TMDB stub and jellyboost-grab at the grab stub, and creates a
+// non-admin user.
 import { randomBytes } from 'node:crypto';
 import { api, login, loadCreds, saveCreds, sleep } from './lib.mjs';
 
 const token = await login();
-const stub = 'http://stub:8080'; // as seen from the server container
+const stub = process.env.JB_STUB_FROM_SERVER || 'http://stub:8080'; // as seen from the server container
+
+// jellyboost-grab is normally found in the services folder; the settings override it (Url, Token)
+await api('/System/Configuration/jellyboost-grab', { method: 'POST', token, body: { Url: `${stub}/grab`, TokenFile: '', Token: 'e2e-grab-token' } });
+console.log('jellyboost-grab pointed at the stub');
 
 const config = {
   TmdbBaseUrl: `${stub}/tmdb/3`,
   TmdbToken: 'e2e-tmdb-key',
   MetadataLanguage: 'en',
-  RadarrUrl: `${stub}/radarr`,
-  RadarrApiKey: 'e2e-arr-key',
-  RadarrQualityProfileId: 1,
-  RadarrRootFolder: '/movies',
-  SonarrUrl: `${stub}/sonarr`,
-  SonarrApiKey: 'e2e-arr-key',
-  SonarrQualityProfileId: 1,
-  SonarrRootFolder: '/tv',
   RequestUsers: [],
   Region: 'US',
   MinVoteCount: 0,

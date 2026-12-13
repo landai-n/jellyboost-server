@@ -1,10 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { creds, token, uiLogin } from './helpers';
 
-// Jellyboost Discover (fork only). The server is pointed at the TMDB/Radarr/Sonarr stub (e2e/stub, container "stub")
-// by scripts/discover-setup.mjs; the stub records every Radarr/Sonarr write and is read back on the host port.
+// Jellyboost Discover (fork only). The server is pointed at the TMDB and jellyboost-grab stub (e2e/stub, container "stub")
+// by scripts/discover-setup.mjs; the stub records every jellyboost-grab write and is read back on the host port.
 const fork = process.env.JB_FORK === '1';
 const stubUrl = `http://localhost:${process.env.JB_STUB_PORT || 8097}`;
+const stubFromServer = process.env.JB_STUB_FROM_SERVER || 'http://stub:8080';
 const D = '/Jellyboost/Discover';
 
 test.describe.configure({ mode: 'serial' });
@@ -26,9 +27,11 @@ async function call(baseURL: string, path: string, opts: { tok?: string | null; 
   return { status: r.status, json, text };
 }
 
-async function recorded(service: 'radarr' | 'sonarr'): Promise<any[]> {
-  return (await fetch(`${stubUrl}/__recorded?service=${service}`)).json();
+/** The jellyboost-grab writes the stub received (requests, searches), oldest first. */
+async function grabWrites(): Promise<any[]> {
+  return (await fetch(`${stubUrl}/__recorded?service=grab`)).json();
 }
+const titleRequests = async () => (await grabWrites()).filter((x) => x.method === 'POST' && x.path === '/titles');
 
 const titles = (items: any[]) => items.map((i) => i.title);
 
@@ -115,14 +118,26 @@ test('API: Recommendations answers (no watch history, no titles)', async ({ base
 });
 
 test('API: admin endpoints require an administrator', async ({ baseURL }) => {
+  // Discover's own (the config page's), then the other Jellyboost admin routes: jellyboost-grab's dashboard calls, the
+  // services list, and the archive, prune, languages and trailers status pages. Each is refused before it runs.
+  const grabBody = { url: `${stubFromServer}/grab`, apiKey: 'e2e-grab-token' };
   for (const [method, path, body] of [
     ['GET', `${D}/Config/Effective`, undefined],
     ['POST', `${D}/Test/tmdb`, { apiKey: 'e2e-tmdb-key' }],
-    ['POST', `${D}/Arr/radarr/Options`, { url: 'http://stub:8080/radarr', apiKey: 'e2e-arr-key' }],
+    ['POST', `${D}/Test/grab`, grabBody],
+    ['GET', '/Jellyboost/Grab/downloads', undefined],
+    ['GET', '/Jellyboost/Grab/settings', undefined],
+    ['POST', '/Jellyboost/Grab/titles/1/search', {}],
+    ['GET', '/Jellyboost/Services', undefined],
+    ['GET', '/Jellyboost/Archive/Status', undefined],
+    ['GET', '/Jellyboost/Prune/Log', undefined],
+    ['GET', '/Jellyboost/Languages/Status', undefined],
+    ['GET', '/Jellyboost/Trailers/Status', undefined],
   ] as const) {
     expect((await call(baseURL!, path, { tok: viewerTok, method, body })).status, `viewer ${method} ${path}`).toBe(403);
     expect((await call(baseURL!, path, { tok: null, method, body })).status, `anonymous ${method} ${path}`).toBe(401);
   }
+  expect(await grabWrites(), 'nothing refused reached jellyboost-grab').toEqual([]);
   const eff = await call(baseURL!, `${D}/Config/Effective`);
   expect(eff.status).toBe(200);
   expect(eff.json.services.map((s: any) => s.ProviderId ?? s.providerId)).toEqual([8, 119]);
@@ -130,25 +145,24 @@ test('API: admin endpoints require an administrator', async ({ baseURL }) => {
   expect(eff.json.defaultRows.length).toBeGreaterThan(3);
 });
 
-test('API: Test and Arr/Options talk to the stub with the values given', async ({ baseURL }) => {
+test('API: Test talks to TMDB and jellyboost-grab with the values given; Radarr and Sonarr are gone', async ({ baseURL }) => {
   const tmdb = await call(baseURL!, `${D}/Test/tmdb`, { method: 'POST', body: { apiKey: 'e2e-tmdb-key' } });
   expect(tmdb.status).toBe(200);
   expect(tmdb.json.message).toContain('TMDB');
   expect((await call(baseURL!, `${D}/Test/tmdb`, { method: 'POST', body: { apiKey: 'wrong' } })).status).toBeGreaterThanOrEqual(400);
 
-  for (const [svc, name] of [['radarr', 'Radarr'], ['sonarr', 'Sonarr']]) {
-    const body = { url: `http://stub:8080/${svc}`, apiKey: 'e2e-arr-key' };
-    const t = await call(baseURL!, `${D}/Test/${svc}`, { method: 'POST', body });
-    expect(t.status).toBe(200);
-    expect(t.json.message).toContain(`Connected to ${name}`);
-    const o = await call(baseURL!, `${D}/Arr/${svc}/Options`, { method: 'POST', body });
-    expect(o.status).toBe(200);
-    expect(o.json.profiles.map((p: any) => p.name)).toEqual(['HD-1080p', 'Any']);
-    expect(o.json.rootFolders).toEqual([svc === 'radarr' ? '/movies' : '/tv']);
-    const bad = await call(baseURL!, `${D}/Test/${svc}`, { method: 'POST', body: { ...body, apiKey: 'wrong' } });
-    expect(bad.status).toBeGreaterThanOrEqual(400);
+  const body = { url: `${stubFromServer}/grab`, apiKey: 'e2e-grab-token' };
+  const g = await call(baseURL!, `${D}/Test/grab`, { method: 'POST', body });
+  expect(g.status, g.text).toBe(200);
+  expect(g.json.message).toMatch(/^Connected to jellyboost-grab \(\d+ titles\)$/);
+  // /health needs no token: the wrong one is caught by the call that does
+  expect((await call(baseURL!, `${D}/Test/grab`, { method: 'POST', body: { ...body, apiKey: 'wrong' } })).status).toBeGreaterThanOrEqual(400);
+  expect((await call(baseURL!, `${D}/Test/grab`, { method: 'POST', body: { ...body, url: 'not a url' } })).status).toBeGreaterThanOrEqual(400);
+
+  for (const gone of ['radarr', 'sonarr', 'bogus']) {
+    expect((await call(baseURL!, `${D}/Test/${gone}`, { method: 'POST', body: { url: 'http://x', apiKey: 'y' } })).status, gone).toBe(404);
   }
-  expect((await call(baseURL!, `${D}/Test/bogus`, { method: 'POST', body: { url: 'http://x', apiKey: 'y' } })).status).toBe(404);
+  expect((await call(baseURL!, `${D}/Arr/radarr/Options`, { method: 'POST', body: { url: 'http://x', apiKey: 'y' } })).status).toBe(404);
 });
 
 test('API: Request validates its body', async ({ baseURL }) => {
@@ -156,17 +170,17 @@ test('API: Request validates its body', async ({ baseURL }) => {
     expect((await call(baseURL!, `${D}/Request`, { method: 'POST', body })).status, JSON.stringify(body)).toBe(400);
   }
   expect((await call(baseURL!, `${D}/Request`, { method: 'POST', body: { mediaType: 'movie', tmdbId: 603 }, tok: null })).status).toBe(401);
+  expect(await titleRequests()).toEqual([]);
 });
 
-test('API: requesting a movie reaches Radarr and shows in Live and Rows', async ({ baseURL }) => {
+test('API: requesting a movie reaches jellyboost-grab and shows in Live and Rows', async ({ baseURL }) => {
   const r = await call(baseURL!, `${D}/Request`, { method: 'POST', body: { mediaType: 'movie', tmdbId: 603 }, tok: viewerTok });
-  expect(r.status).toBe(200);
+  expect(r.status, r.text).toBe(200);
   expect(r.json.message).toBe('ok');
 
-  const posts = (await recorded('radarr')).filter((x) => x.method === 'POST' && x.path === '/movie');
+  const posts = await titleRequests();
   expect(posts).toHaveLength(1);
-  expect(posts[0].body).toMatchObject({ tmdbId: 603, qualityProfileId: 1, rootFolderPath: '/movies', monitored: true });
-  expect(posts[0].body.addOptions.searchForMovie).toBe(true);
+  expect(posts[0].body).toEqual({ kind: 'movie', tmdbId: 603, requestedBy: creds.viewer!.username });
 
   const live = await call(baseURL!, `${D}/Live`);
   expect(live.status).toBe(200);
@@ -180,13 +194,12 @@ test('API: requesting a movie reaches Radarr and shows in Live and Rows', async 
   expect((await call(baseURL!, `${D}/Details/movie/603`)).json.item.status).toBe('requested');
 });
 
-test('API: requesting seasons of a series reaches Sonarr with only those seasons monitored', async ({ baseURL }) => {
+test('API: requesting seasons of a series reaches jellyboost-grab with only those seasons wanted', async ({ baseURL }) => {
   const r = await call(baseURL!, `${D}/Request`, { method: 'POST', body: { mediaType: 'tv', tmdbId: 1399, seasons: [1] } });
-  expect(r.status).toBe(200);
-  const posts = (await recorded('sonarr')).filter((x) => x.method === 'POST' && x.path === '/series');
+  expect(r.status, r.text).toBe(200);
+  const posts = (await titleRequests()).filter((x) => x.body.kind === 'series');
   expect(posts).toHaveLength(1);
-  expect(posts[0].body).toMatchObject({ tvdbId: 121361, qualityProfileId: 1, rootFolderPath: '/tv', monitored: true });
-  expect(posts[0].body.seasons.map((s: any) => [s.seasonNumber, s.monitored])).toEqual([[1, true], [2, false]]);
+  expect(posts[0].body).toMatchObject({ kind: 'series', tmdbId: 1399, seasons: [1] });
 
   const live = await call(baseURL!, `${D}/Live`);
   expect(live.json.statuses.requested).toEqual(expect.arrayContaining(['movie:603', 'tv:1399']));
@@ -195,9 +208,10 @@ test('API: requesting seasons of a series reaches Sonarr with only those seasons
 
 test('API: Search again re-runs the search on a wanted title, and refuses one that is not wanted', async ({ baseURL }) => {
   const ok = await call(baseURL!, `${D}/Search`, { method: 'POST', body: { mediaType: 'movie', tmdbId: 603 } });
-  expect(ok.status).toBe(200);
-  const cmds = (await recorded('radarr')).filter((x) => x.path === '/command' && x.body?.name === 'MoviesSearch');
-  expect(cmds.length).toBeGreaterThan(0);
+  expect(ok.status, ok.text).toBe(200);
+  const searches = (await grabWrites()).filter((x) => x.method === 'POST' && /^\/titles\/\d+\/search$/.test(x.path));
+  expect(searches).toHaveLength(1);
+  expect(searches[0].body).toEqual({ download: true });
   const no = await call(baseURL!, `${D}/Search`, { method: 'POST', body: { mediaType: 'movie', tmdbId: 605 } });
   expect(no.status).toBe(409);
 });
@@ -210,7 +224,7 @@ test('API: RequestUsers restricts who may request', async ({ baseURL }) => {
     await expect.poll(async () => (await call(baseURL!, `${D}/Rows`, { tok: viewerTok })).json.canRequest).toBe(false);
     const denied = await call(baseURL!, `${D}/Request`, { method: 'POST', body: { mediaType: 'movie', tmdbId: 605 }, tok: viewerTok });
     expect(denied.status).toBe(403);
-    expect((await recorded('radarr')).some((x) => x.body?.tmdbId === 605)).toBe(false);
+    expect((await titleRequests()).some((x) => x.body?.tmdbId === 605)).toBe(false);
   } finally {
     await call(baseURL!, '/System/Configuration/jellyboost-discover', { method: 'POST', body: cfg });
   }
@@ -240,14 +254,20 @@ test('WebSocket: JellyboostDiscoverLiveStart pushes JellyboostDiscoverLive', asy
 });
 
 // ---- UI -----------------------------------------------------------------------------------------------------
+// A Discover title is a card whose button is labelled "<title>, <what the card says>" (year and kind, or the request state).
+const card = (page: Page, title: string) => page.getByRole('button', { name: new RegExp(`^${title}, `) }).first();
 
-test('UI: the home page has a Discover tab that shows the stub titles', async ({ page }) => {
+test('UI: Discover is its own destination in the navigation; the old Discover home tab leads there', async ({ page }) => {
   await uiLogin(page);
-  const tab = page.locator('.emby-tab-button').filter({ hasText: /^\s*(Discover|Découvrir)\s*$/ });
-  await expect(tab).toBeVisible({ timeout: 30_000 });
-  await tab.click();
-  await expect(page.locator('.jellyboost-discover')).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('.jellyboost-discover-card [aria-label="Stub Movie Beta"]').first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('navigation').getByRole('link', { name: 'Discover', exact: true }).click();
+  await expect(page).toHaveURL(/#\/discover/);
+  await expect(page.getByRole('heading', { name: 'Discover', level: 1 })).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, 'Stub Movie Beta')).toBeVisible({ timeout: 30_000 });
+
+  // Discover was the home page's third tab: links to it open the destination instead
+  await page.goto('/web/index.html#/home?tab=2');
+  await expect(page).toHaveURL(/#\/discover/, { timeout: 30_000 });
+  await expect(card(page, 'Stub Movie Beta')).toBeVisible({ timeout: 30_000 });
 });
 
 test('UI: the home page shows the streaming service tiles', async ({ page }) => {
@@ -258,31 +278,32 @@ test('UI: the home page shows the streaming service tiles', async ({ page }) => 
 test('UI: #/discover lists titles, a title opens its dialog, Request marks it requested', async ({ page }) => {
   await uiLogin(page);
   await page.goto('/web/index.html#/discover');
-  await expect(page.locator('.jellyboost-discover')).toBeVisible({ timeout: 30_000 });
-  const beta = page.locator('.jellyboost-discover-card [aria-label="Stub Movie Beta"]').first();
-  await expect(beta).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, 'Stub Movie Beta')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Series', exact: true }).click();
-  await expect(page.locator('.jellyboost-discover-card [aria-label="Stub Show Gamma"]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, 'Stub Show Gamma')).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, 'Stub Movie Beta')).toHaveCount(0);
   await page.getByRole('button', { name: 'Movies', exact: true }).click();
-  await beta.click();
+  await card(page, 'Stub Movie Beta').click();
 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Stub Movie Beta' })).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByText('Beta is another stub movie.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Request', exact: true }).click();
   await expect(dialog.getByText('Request sent')).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.locator('.dscv-chip.requested', { hasText: 'Requested' })).toBeVisible();
+  await expect(dialog.locator('.jbd-state')).toContainText('Requested');
+  await expect(dialog.getByRole('button', { name: 'Request', exact: true })).toHaveCount(0);
 
-  const posts = (await recorded('radarr')).filter((x) => x.method === 'POST' && x.path === '/movie');
-  expect(posts.map((p) => p.body.tmdbId)).toContain(604);
+  const posts = await titleRequests();
+  expect(posts.map((p) => p.body)).toContainEqual({ kind: 'movie', tmdbId: 604, requestedBy: creds.username });
 
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator('.jellyboost-discover-card:has([aria-label="Stub Movie Beta"]) .dscv-status[title="Requested"]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, 'Stub Movie Beta')).toHaveAttribute('aria-label', 'Stub Movie Beta, Searching', { timeout: 30_000 });
 });
 
 test('UI: dashboard Discover page loads and Save round-trips', async ({ page, baseURL }) => {
   const before = (await call(baseURL!, '/System/Configuration/jellyboost-discover')).json;
+  const grabBefore = (await call(baseURL!, '/System/Configuration/jellyboost-grab')).json;
   try {
     await uiLogin(page);
     await page.goto('/web/index.html#/dashboard/jellyboost/discover');
@@ -298,10 +319,13 @@ test('UI: dashboard Discover page loads and Save round-trips', async ({ page, ba
     // settings the page has no field for, and the rest of the form, survive the save
     expect(after.TmdbBaseUrl).toBe(before.TmdbBaseUrl);
     expect(after.TmdbToken).toBe(before.TmdbToken);
-    expect(after.RadarrUrl).toBe(before.RadarrUrl);
-    expect(after.SonarrApiKey).toBe(before.SonarrApiKey);
+    expect(after.MetadataLanguage).toBe(before.MetadataLanguage);
+    expect(after.Region).toBe(before.Region);
+    expect(after.RequestUsers).toEqual(before.RequestUsers);
     expect(after.Rows.map((r: any) => [r.Kind, r.ProviderId, r.MediaType])).toEqual(before.Rows.map((r: any) => [r.Kind, r.ProviderId, r.MediaType]));
     expect(after.Services.map((s: any) => s.Name)).toEqual(['Netflix', 'Prime Video']);
+    // the jellyboost-grab connection is its own settings: the Discover page leaves it alone
+    expect((await call(baseURL!, '/System/Configuration/jellyboost-grab')).json).toEqual(grabBefore);
   } finally {
     await call(baseURL!, '/System/Configuration/jellyboost-discover', { method: 'POST', body: before });
   }
@@ -310,7 +334,7 @@ test('UI: dashboard Discover page loads and Save round-trips', async ({ page, ba
 test('UI: a non-admin user cannot use the Discover dashboard page but can open #/discover', async ({ page }) => {
   await uiLogin(page, creds.viewer!);
   await page.goto('/web/index.html#/discover');
-  await expect(page.locator('.jellyboost-discover-card [aria-label="Stub Movie Alpha"]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, 'Stub Movie Alpha')).toBeVisible({ timeout: 30_000 });
   await page.goto('/web/index.html#/dashboard/jellyboost/discover');
   await expect(page.getByLabel('New releases: released within (days)')).toHaveCount(0, { timeout: 10_000 });
 });
