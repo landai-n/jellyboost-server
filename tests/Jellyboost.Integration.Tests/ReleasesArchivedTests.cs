@@ -220,11 +220,11 @@ public sealed partial class ReleasesEndpointTests
         var waiting = (await GetJsonAsync(client, id)).GetProperty("preparing");
         Assert.Equal((1, 1), (waiting.GetProperty("files").GetInt32(), waiting.GetProperty("filesReady").GetInt32()));
         await UntilAsync(() => _f.Grab.Calls.Contains("rescan"), "the rescan");
-        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
 
         // now it knows the file
         Known(file, 4);
-        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start");
+        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/5/upgrade"), "the search to start");
         Assert.Contains(_r.Fake.Requests, r => r.Path == "/lookup" && r.Body.Contains(Path.GetFileName(file), StringComparison.Ordinal));
         Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
         Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
@@ -256,13 +256,13 @@ public sealed partial class ReleasesEndpointTests
 
         using var response = await client.PostAsync($"/Jellyboost/Releases/{seasonId}/Search", null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/3/search"), "the search to start");
+        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/3/upgrade"), "the search to start");
 
         var restores = (await store.ListAsync(null, 0, 500)).Jobs.Where(j => j.Kind == ArchiveJob.KindRestore).ToList();
         Assert.Equal(before + 2, restores.Count);
         Assert.Equal(new HashSet<Guid>([episodes[0], episodes[1]]), restores.Skip(0).Select(j => j.ItemId).Where(i => episodes.Contains(i)).ToHashSet());
-        var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/3/search");
-        Assert.Equal("""{"season":1,"download":true}""", search.Body); // the three episodes of the season are searched as a season
+        var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/3/upgrade");
+        Assert.Equal("""{"season":1}""", search.Body); // the three episodes of the season are asked as a season
         var lookup = _r.Fake.Requests.Last(r => r.Path == "/lookup");
         Assert.All(files, f => Assert.Contains(Path.GetFileName(f), lookup.Body, StringComparison.Ordinal));
         Assert.DoesNotContain(_f.Lts, lookup.Body, StringComparison.Ordinal);
@@ -284,7 +284,7 @@ public sealed partial class ReleasesEndpointTests
         var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Null(Phase(json.GetProperty("item")));
-        Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/search");
+        Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/upgrade");
         Assert.Equal(before, (await store.ListAsync(null, 0, 500)).Total);
     }
 
@@ -323,7 +323,7 @@ public sealed partial class ReleasesEndpointTests
         }
 
         await Task.Delay(600);
-        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
         Assert.True(Inventory.IsArchivedItem(id));
     }
 
@@ -370,7 +370,7 @@ public sealed partial class ReleasesEndpointTests
             _r.Preparation.GrabTimeout = before;
         }
 
-        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/search", StringComparison.Ordinal));
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
         Assert.False(Inventory.IsArchivedItem(id)); // the file stays restored
     }
 
@@ -413,7 +413,7 @@ public sealed partial class ReleasesEndpointTests
         await UntilAsync(async () => Phase(await ReadAsync(client2, id)) == "waiting-for-grab", "the restore to finish after the restart");
         Assert.True(File.Exists(file));
         second.Fake.AddMovie(5, 9100, "Restart", path: file, tier: 4);
-        await UntilAsync(() => second.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start after the restart");
+        await UntilAsync(() => second.Fake.Requests.Any(r => r.Route == "POST /titles/5/upgrade"), "the search to start after the restart");
         Assert.All(second.Fake.Requests, r => Assert.DoesNotContain(second.Lts, r.Body, StringComparison.Ordinal));
         // the row is dropped once the search has started, which can be just after jellyboost-grab sees it
         await UntilAsync(() => second.Services.GetRequiredService<JellyboostDatabase>().CreateContext().ReleasesPendingSearches.Count() == 0, "the pending search to be dropped");

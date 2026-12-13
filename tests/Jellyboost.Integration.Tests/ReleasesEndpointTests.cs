@@ -174,11 +174,11 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         using var json = JsonDocument.Parse(text);
         Assert.Equal(1, json.RootElement.GetProperty("started").GetInt32());
         Assert.Equal("restoring", Phase(json.RootElement.GetProperty("item")));
-        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/5/search"), "the search to start");
+        await UntilAsync(() => _r.Fake.Requests.Any(r => r.Route == "POST /titles/5/upgrade"), "the search to start");
         Assert.False(Inventory.IsArchivedItem(id));
         Assert.True(File.Exists(file));
-        var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/search");
-        Assert.Equal("""{"download":true}""", search.Body); // an upgrade
+        var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/upgrade");
+        Assert.Equal("{}", search.Body); // the whole movie
         Assert.Contains(_r.Fake.Requests, r => r.Path == "/lookup" && r.Body.Contains(Path.GetFileName(file), StringComparison.Ordinal));
         Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
         Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));
