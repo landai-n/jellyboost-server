@@ -94,7 +94,7 @@ public sealed class ArchiveTests : ArchiveTestBase, IClassFixture<ArchiveFactory
         var after = await SnapshotAsync(client, userId, id);
         Assert.Equal(id, Library.FindByPath(row.LtsPath, false)?.Id);
         Assert.Equal(before.With(path: row.LtsPath), after);
-        Assert.Equal(0, _f.Log.Probes);
+        Assert.Empty(_f.Log.ArchiveProbes);
         Assert.True(scanHits.Count == 0, "LTS hits during scan:\n" + string.Join("\n", scanHits.Distinct()));
         atime.AssertUntouched();
         Assert.True(File.Exists(imagePath));
@@ -157,7 +157,7 @@ public sealed class ArchiveTests : ArchiveTestBase, IClassFixture<ArchiveFactory
         var afterEndpoints = await EndpointsAsync(client, sw.UserId, sw.SeriesId);
 
         Assert.True(_f.Log.LtsHits.Count == 0, "LTS hits:\n" + string.Join("\n", _f.Log.LtsHits.Distinct()));
-        Assert.Equal(0, _f.Log.Probes);
+        Assert.Empty(_f.Log.ArchiveProbes);
         atime.AssertUntouched();
         foreach (var (name, json) in beforeEndpoints)
         {
@@ -256,7 +256,7 @@ public sealed class ArchiveTests : ArchiveTestBase, IClassFixture<ArchiveFactory
         var source = info.RootElement.GetProperty("MediaSources")[0];
         var sourceId = source.GetProperty("Id").GetString()!;
         Assert.Equal(row.LtsPath, source.GetProperty("Path").GetString());
-        Assert.Equal(0, _f.Log.Probes);
+        Assert.Empty(_f.Log.ArchiveProbes);
 
         // direct stream serves the LTS bytes, with range support
         using (var full = await client.GetAsync($"Videos/{movie.Id}/stream?static=true&mediaSourceId={sourceId}"))

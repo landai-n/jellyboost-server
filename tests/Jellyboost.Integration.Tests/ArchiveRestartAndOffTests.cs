@@ -87,7 +87,7 @@ public sealed class ArchiveRestartAndOffTests
         Assert.NotNull(h2.Lib.GetItemById(seasonId));
         Assert.NotNull(h2.Lib.GetItemById(seriesId));
         Assert.True(second.Log.LtsHits.Count == 0, string.Join("\n", second.Log.LtsHits.Distinct()));
-        Assert.Equal(0, second.Log.Probes);
+        Assert.Empty(second.Log.ArchiveProbes);
         _out.WriteLine($"after restart: LTS hits={second.Log.LtsHits.Count}, probes={second.Log.Probes}");
     }
 

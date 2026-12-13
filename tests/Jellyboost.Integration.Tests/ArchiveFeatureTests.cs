@@ -140,7 +140,7 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
         Assert.Equal(row.LtsPath, after.Path);
         Assert.Equal(before, await GetAsync(client, $"Shows/{ep.SeriesId}/Episodes?userId={userId}"));
         Assert.True(_f.Log.LtsHits.Count == 0, string.Join("\n", _f.Log.LtsHits));
-        Assert.Equal(0, _f.Log.Probes);
+        Assert.Empty(_f.Log.ArchiveProbes);
     }
 
     [Fact]
@@ -373,7 +373,7 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
         await Library.GetItemById(movie.Id)!.RefreshMetadata(options, CancellationToken.None);
 
         Assert.True(_f.Log.LtsHits.Count == 0, string.Join("\n", _f.Log.LtsHits.Distinct()));
-        Assert.Equal(0, _f.Log.Probes);
+        Assert.Empty(_f.Log.ArchiveProbes);
         atime.AssertUntouched();
         Assert.False(File.Exists(Path.ChangeExtension(row.LtsPath, ".nfo.new")));
         var after = await SnapshotAsync(client, userId, movie.Id);

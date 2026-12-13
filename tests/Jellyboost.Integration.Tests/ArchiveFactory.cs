@@ -38,6 +38,13 @@ public sealed class AccessLog
     /// <summary>Gets the paths ffprobe was asked about since the last reset.</summary>
     public IReadOnlyList<string> ProbedPaths => _probed.ToArray();
 
+    /// <summary>
+    /// Gets the probes of archived files since the last reset: a path on LTS, or a library path whose file is gone (an archived
+    /// item's). Jellyfin 12.x probes a library file again on every scan as long as it has no media info, which the fake files of
+    /// these tests never get, so the probes of files on STS are not counted.
+    /// </summary>
+    public IReadOnlyList<string> ArchiveProbes => _probed.Where(p => p.StartsWith(LtsRoot, StringComparison.Ordinal) || !File.Exists(p)).ToArray();
+
     public IReadOnlyList<string> EncoderCalls => _encoderCalls.ToArray();
 
     public void Reset()
