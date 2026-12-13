@@ -16,7 +16,6 @@ using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -87,7 +86,7 @@ public sealed class LanguagesTests : ArchiveTestBase, IClassFixture<LanguagesFac
 
     private TranslationIndex Index => _f.Services.GetRequiredService<TranslationIndex>();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await Setup.WaitAsync();
         try
@@ -100,7 +99,7 @@ public sealed class LanguagesTests : ArchiveTestBase, IClassFixture<LanguagesFac
         }
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         var client = await ClientAsync();
         await Users.SetAsync(await UserIdAsync(client), null, [], CancellationToken.None);

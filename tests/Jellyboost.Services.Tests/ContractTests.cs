@@ -3,7 +3,6 @@ using Jellyboost.Grab;
 using Jellyboost.Services.Api;
 using Jellyfin.Extensions.Json;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Services.Tests;
 

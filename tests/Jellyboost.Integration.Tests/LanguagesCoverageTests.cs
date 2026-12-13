@@ -17,7 +17,6 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -42,7 +41,7 @@ public sealed class LanguagesCoverageTests : ArchiveTestBase, IClassFixture<Lang
 
     private UserLanguageStore Users => _f.Services.GetRequiredService<UserLanguageStore>();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await Setup.WaitAsync();
         try
@@ -55,7 +54,7 @@ public sealed class LanguagesCoverageTests : ArchiveTestBase, IClassFixture<Lang
         }
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         var client = await ClientAsync();
         await Users.SetAsync(await UserIdAsync(client), null, [], CancellationToken.None);

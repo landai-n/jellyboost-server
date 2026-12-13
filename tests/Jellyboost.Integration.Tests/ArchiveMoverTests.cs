@@ -18,7 +18,6 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -49,7 +48,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
 
     private FileReaderRegistry Readers => _f.Services.GetRequiredService<FileReaderRegistry>();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await ClientAsync();
         await Worker.Recovered;
@@ -60,7 +59,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         await WaitUntilAsync(() => Mover.CurrentJobId.Equals(Guid.Empty), "the mover to be idle");
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         Mover.PausePoint = null;
         _f.Disk.FreeBytes = null;
@@ -71,7 +70,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         _f.Options.LtsAwakeWindow = TimeSpan.FromMinutes(5);
         _f.Options.LtsDeleteWindowStartHour = -1;
         _f.Options.LtsDeleteWindowEndHour = -1;
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     // ---------------------------------------------------------------- 1. round trip
@@ -955,7 +954,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         var second = Fake(Path.Combine(root, "Alt Mover (2020)", "Alt Mover (2020) - 720p.mkv"), 41_002);
         await ScanAsync();
         var primary = Assert.IsType<Movie>(Library.FindByPath(first, false));
-        var alternate = Assert.IsType<Video>(Library.GetItemById(Assert.Single(primary.GetLocalAlternateVersionIds())));
+        var alternate = Assert.IsType<Video>(Library.GetItemById(Assert.Single(Library.GetLocalAlternateVersionIds(primary))));
         await SeedStreamsAsync(primary);
         await SeedStreamsAsync(alternate);
         var client = await ClientAsync();

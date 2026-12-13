@@ -3,6 +3,7 @@
   <!-- JELLYBOOST: this project is Jellyboost-owned; it is never merged from upstream. -->
   <!-- Tests src/Jellyboost.Releases (client, connection, service, rights). -->
   <PropertyGroup>
+    <OutputType>Exe</OutputType>
     <RootNamespace>Jellyboost.Releases.Tests</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);CS1591;SA0001;SA1402;SA1649;SA1201;SA1202;SA1204;CA1307;CA1725;CA1305;CA1861;CA2007;xUnit1031</NoWarn>
@@ -11,14 +12,13 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.Extensions.Http" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
 

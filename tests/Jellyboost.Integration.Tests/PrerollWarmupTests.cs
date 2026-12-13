@@ -16,7 +16,6 @@ using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -127,7 +126,7 @@ public sealed class PrerollWarmupTests : ArchiveTestBase, IClassFixture<PrerollF
 
     private ArchiveTriggers Triggers => _f.Services.GetRequiredService<ArchiveTriggers>();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await ClientAsync();
 
@@ -144,11 +143,11 @@ public sealed class PrerollWarmupTests : ArchiveTestBase, IClassFixture<PrerollF
         _f.Options.PrerollDebounce = TimeSpan.FromMinutes(2);
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _f.Options.PrewarmBytes = 0;
         _f.Options.LtsAwakeWindow = TimeSpan.FromMinutes(5);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

@@ -23,7 +23,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -82,7 +81,7 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
 
     private User Admin => Users.GetUsers().First(u => u.HasPermission(PermissionKind.IsAdministrator));
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await ClientAsync();
         await Worker.Recovered;
@@ -91,7 +90,7 @@ public sealed class ArchivePolicyTests : ArchiveTestBase, IClassFixture<PolicyFa
         SetPolicy(_ => { });
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await Store.CancelWhereAsync(_ => true, "test cleanup");
         await WaitUntilAsync(() => Mover.CurrentJobId.Equals(Guid.Empty), "the mover to be idle");

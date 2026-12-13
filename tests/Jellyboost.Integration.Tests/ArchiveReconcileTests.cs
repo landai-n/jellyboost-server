@@ -9,7 +9,6 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -39,7 +38,7 @@ public sealed class ArchiveReconcileTests : ArchiveTestBase, IClassFixture<Archi
 
     private FileReaderRegistry Readers => _f.Services.GetRequiredService<FileReaderRegistry>();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await ClientAsync();
         await Worker.Recovered;
@@ -47,10 +46,10 @@ public sealed class ArchiveReconcileTests : ArchiveTestBase, IClassFixture<Archi
         await WaitUntilAsync(() => Mover.CurrentJobId.Equals(Guid.Empty), "the mover to be idle");
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _f.Options.LtsAwakeWindow = TimeSpan.FromMinutes(5);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

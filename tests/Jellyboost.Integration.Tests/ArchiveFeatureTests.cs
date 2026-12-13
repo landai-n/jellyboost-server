@@ -15,7 +15,6 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -391,7 +390,7 @@ public sealed class ArchiveFeatureTests : ArchiveTestBase, IClassFixture<Archive
         await ScanAsync();
 
         var primary = Assert.IsType<Movie>(Library.FindByPath(first, false));
-        var alternateId = Assert.Single(primary.GetLocalAlternateVersionIds());
+        var alternateId = Assert.Single(Library.GetLocalAlternateVersionIds(primary));
         var alternate = Assert.IsType<Video>(Library.GetItemById(alternateId));
         await SeedStreamsAsync(primary);
         await SeedStreamsAsync(alternate);

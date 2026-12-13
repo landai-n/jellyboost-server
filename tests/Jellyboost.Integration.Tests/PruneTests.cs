@@ -26,7 +26,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Jellyboost.Integration.Tests;
 
@@ -74,14 +73,14 @@ public sealed class PruneTests : ArchiveTestBase, IClassFixture<PruneFactory>, I
 
     private User Admin => Users.GetUsers().First(u => u.HasPermission(PermissionKind.IsAdministrator));
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await ClientAsync();
         await ClearNoticesAsync();
         SetConfig(_ => { });
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         Mover.DeferredDeletesPaused = false;
         foreach (var id in _aged)
