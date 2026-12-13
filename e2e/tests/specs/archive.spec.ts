@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { token, uiLogin } from './helpers';
+import { homeLibraryTile, token, uiLogin } from './helpers';
 
 // Jellyboost built-in archive (fork only). The server runs with JELLYBOOST_LTS_ROOT=/archives; that volume is also
 // mounted in the lts-watch sidecar, which logs every inotify event on it (open, access, modify, create, delete, ...).
@@ -231,10 +231,13 @@ test.beforeAll(async ({ baseURL }) => {
     const r = await ok('/Items?Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode&Fields=Path');
     return (r.Items as any[]).filter((i) => (i.Path ?? '').startsWith('/media/Archive'));
   };
-  const all = await waitFor('archive libraries scanned', async () => {
+  let seen = 'nothing yet';
+  const all = await waitFor('archive libraries scanned (want 5 movies, 1 series, 2 seasons, 6 episodes)', async () => {
     const items = await lookup();
     const n = (t: string) => items.filter((i) => i.Type === t).length;
-    return n('Movie') === 5 && n('Series') === 1 && n('Season') === 2 && n('Episode') === 6 ? items : false;
+    seen = `${n('Movie')} movies, ${n('Series')} series, ${n('Season')} seasons, ${n('Episode')} episodes`;
+    if (n('Movie') === 5 && n('Series') === 1 && n('Season') === 2 && n('Episode') === 6) return items;
+    throw new Error(`last seen: ${seen}`);
   }, 240_000 * scale, 2000);
   for (const l of 'ABCDE') M[l as keyof typeof M] = all.find((i) => i.Type === 'Movie' && i.Name.startsWith(`Arch Movie ${l}`)).Id;
   seriesId = all.find((i) => i.Type === 'Series').Id;
@@ -316,7 +319,7 @@ test('browsing home and library lists opens nothing on LTS; a prewarm is the onl
 
   // UI: sign in, home, the movie and series library pages
   await uiLogin(page);
-  await expect(page.getByText('Archive Movies').first()).toBeVisible({ timeout: 30_000 });
+  await expect(homeLibraryTile(page, 'Archive Movies')).toBeVisible({ timeout: 30_000 });
   const views = await ok('/UserViews');
   const mv = views.Items.find((v: any) => v.Name === 'Archive Movies');
   const sv = views.Items.find((v: any) => v.Name === 'Archive Shows');

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { items, token, uiLogin } from './helpers';
+import { homeLibraryTile, items, token, uiLogin } from './helpers';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -27,8 +27,9 @@ test('API: item counts', async ({ baseURL }) => {
 test('web UI is served at /web and login works, home loads', async ({ page }) => {
   await uiLogin(page);
   await expect(page.locator('.homePage, #indexPage')).toBeVisible();
-  // Libraries (Movies, Shows) appear in the home view or drawer
-  await expect(page.getByText('Movies').first()).toBeVisible({ timeout: 30_000 });
+  // the libraries are listed on the home page
+  await expect(homeLibraryTile(page, 'Movies')).toBeVisible({ timeout: 30_000 });
+  await expect(homeLibraryTile(page, 'Shows')).toBeVisible();
 });
 
 test('Movies library shows 2 items', async ({ page, baseURL }) => {
@@ -95,7 +96,7 @@ test('screenshots: home page and series detail page', async ({ page, baseURL }) 
   const dir = resolve(here, '../../artifacts/screenshots');
   mkdirSync(dir, { recursive: true });
   await uiLogin(page);
-  await expect(page.getByText('Movies').first()).toBeVisible({ timeout: 30_000 });
+  await expect(homeLibraryTile(page, 'Movies')).toBeVisible({ timeout: 30_000 });
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.screenshot({ path: resolve(dir, 'home.png'), fullPage: true });
 

@@ -44,7 +44,8 @@ services:
     volumes:
       - jb-e2e-lts:/archives
       - jb-e2e-ltslog:/ltslog
-  # TMDB + Radarr + Sonarr stand-in for the Discover tests (reached as http://stub:8080 from the server)
+  # TMDB + jellyboost-grab stand-in for the Discover tests (reached as http://stub:8080 from the server); its grab answers are
+  # shaped on the contract examples pinned with grab.ref
   stub:
     image: node:22-alpine
     container_name: jb-e2e-stub
@@ -53,6 +54,7 @@ services:
       - "${JB_STUB_PORT:-8097}:8080"
     volumes:
       - ./stub:/stub:ro
+      - ../jellyboost/grab-contract:/contract:ro
       - jb-e2e-ltslog:/ltslog:ro
 volumes:
   jb-e2e-config:

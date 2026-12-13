@@ -34,8 +34,11 @@ export default defineConfig({
     {
       // Jellyboost built-in archive (fork only: every test skips unless JB_FORK=1); needs the LTS volume, the lts-watch
       // sidecar and the archive media from docker-compose.yml / media/generate.sh. Runs last: it adds its own libraries.
+      // Never retried: each scenario starts from what the previous ones moved (the first one archives movie A and season 1),
+      // so a rerun of the chain on the same server can only fail, and would report the first failure's cause as flakiness.
       name: 'archive',
       testMatch: /archive\.spec\.ts/,
+      retries: 0,
       use: {
         ...devices['Desktop Chrome'],
       },

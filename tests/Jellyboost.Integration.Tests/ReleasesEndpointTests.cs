@@ -177,7 +177,7 @@ public sealed partial class ReleasesEndpointTests : ArchiveTestBase, IClassFixtu
         Assert.False(Inventory.IsArchivedItem(id));
         Assert.True(File.Exists(file));
         var search = Assert.Single(_r.Fake.Requests, r => r.Route == "POST /titles/5/upgrade");
-        Assert.Equal("{}", search.Body); // the whole title
+        Assert.Equal("{}", search.Body); // the whole movie
         Assert.Contains(_r.Fake.Requests, r => r.Path == "/lookup" && r.Body.Contains(Path.GetFileName(file), StringComparison.Ordinal));
         Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(row.LtsPath, r.Body, StringComparison.Ordinal));
         Assert.All(_r.Fake.Requests, r => Assert.DoesNotContain(_f.Lts, r.Body, StringComparison.Ordinal));

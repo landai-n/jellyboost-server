@@ -219,7 +219,7 @@ public sealed partial class ReleasesEndpointTests
         var waiting = (await GetJsonAsync(client, id)).GetProperty("preparing");
         Assert.Equal((1, 1), (waiting.GetProperty("files").GetInt32(), waiting.GetProperty("filesReady").GetInt32()));
         await UntilAsync(() => _f.Grab.Calls.Contains("rescan"), "the rescan");
-        Assert.DoesNotContain(_r.Fake.Requests, r => r.Route.StartsWith("POST ", StringComparison.Ordinal) && r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
 
         // now it knows the file
         Known(file, 4);
@@ -322,7 +322,7 @@ public sealed partial class ReleasesEndpointTests
         }
 
         await Task.Delay(600);
-        Assert.DoesNotContain(_r.Fake.Requests, r => r.Route.StartsWith("POST ", StringComparison.Ordinal) && r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
         Assert.True(Inventory.IsArchivedItem(id));
     }
 
@@ -369,7 +369,7 @@ public sealed partial class ReleasesEndpointTests
             _r.Preparation.GrabTimeout = before;
         }
 
-        Assert.DoesNotContain(_r.Fake.Requests, r => r.Route.StartsWith("POST ", StringComparison.Ordinal) && r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
+        Assert.DoesNotContain(_r.Fake.Requests, r => r.Path.EndsWith("/upgrade", StringComparison.Ordinal));
         Assert.False(Inventory.IsArchivedItem(id)); // the file stays restored
     }
 

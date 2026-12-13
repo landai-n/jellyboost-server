@@ -1,11 +1,16 @@
-// Stub of TMDB + Radarr + Sonarr for the Jellyboost Discover e2e tests. Static fixtures, in-memory state,
-// every Radarr/Sonarr write is recorded. Control endpoints: GET /__recorded[?service=radarr|sonarr], POST /__reset.
+// Stub of TMDB and jellyboost-grab for the Jellyboost Discover e2e tests. Static fixtures, in-memory state, every
+// jellyboost-grab write is recorded. Control endpoints: GET /__recorded[?service=grab], POST /__reset.
+// The jellyboost-grab answers are built from its contract examples (jellyboost/grab-contract, mounted at /contract), so they
+// have the shape the pinned jellyboost-grab answers with; only the values come from this stub's state.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const TMDB_KEY = 'e2e-tmdb-key';
-const ARR_KEY = 'e2e-arr-key';
+const GRAB_TOKEN = 'e2e-grab-token';
 const PORT = Number(process.env.PORT || 8080);
+const CONTRACT = process.env.GRAB_CONTRACT_DIR || '/contract';
+const example = (name) => JSON.parse(readFileSync(join(CONTRACT, `${name}.json`), 'utf8')).response.body;
 
 const movies = [
   { id: 603, title: 'Stub Movie Alpha', release_date: '2025-03-01', popularity: 90, vote_average: 7.9, overview: 'Alpha is a movie that only exists in the e2e stub.' },
@@ -26,8 +31,8 @@ const listShow = (s) => ({ id: s.id, name: s.name, original_name: s.name, first_
 const page = (results) => ({ page: 1, total_pages: 1, total_results: results.length, results });
 const flatrate = { results: { US: { flatrate: [providers[0]] }, FR: { flatrate: [providers[0]] } } };
 
-let radarr, sonarr, recorded;
-function reset() { radarr = { next: 1, items: [] }; sonarr = { next: 1, items: [] }; recorded = []; }
+let grab, recorded;
+function reset() { grab = { next: 1, titles: [] }; recorded = []; }
 reset();
 
 function tmdb(path, q) {
@@ -52,29 +57,83 @@ function tmdb(path, q) {
   return undefined;
 }
 
-const seasonsOf = (s) => s.seasons.filter((x) => x.season_number > 0).map((x) => ({ seasonNumber: x.season_number, monitored: false,
-  statistics: { episodeFileCount: 0, episodeCount: x.episode_count, totalEpisodeCount: x.episode_count } }));
+// ---- jellyboost-grab ----------------------------------------------------------------------------------------------
+// A title as grab keeps it: episodes (series) with their wanted flag; nothing is ever on disk or downloading.
+const today = () => new Date().toISOString().slice(0, 10);
+const titleTemplate = example('grab-title-create'); // POST /titles: the full title
+const summaryTemplate = example('grab-titles')[0]; // GET /titles: one summary
+const healthTemplate = example('grab-health');
+const searchTemplate = example('grab-title-search');
 
-function arr(kind, st, method, path, q, body) {
-  if (path === '/system/status') return { appName: kind === 'radarr' ? 'Radarr' : 'Sonarr', version: '0.0.0-e2e-stub' };
-  if (path === '/qualityprofile') return [{ id: 1, name: 'HD-1080p' }, { id: 2, name: 'Any' }];
-  if (path === '/rootfolder') return [{ id: 1, path: kind === 'radarr' ? '/movies' : '/tv', accessible: true }];
-  if (path === '/queue') return { page: 1, pageSize: 1000, totalRecords: 0, records: [] };
-  if (path === '/command') return method === 'GET' ? [] : { id: 1, name: body?.name, status: 'queued' };
-  if (kind === 'radarr') {
-    if (path === '/movie' && method === 'GET') { const id = q.get('tmdbId'); return st.items.filter((m) => !id || m.tmdbId === Number(id)); }
-    if (path === '/movie/lookup/tmdb') { const x = movies.find((v) => v.id === Number(q.get('tmdbId'))); return x && { title: x.title, year: 2025, tmdbId: x.id, images: [], monitored: false, hasFile: false, isAvailable: true }; }
-    if (path === '/movie' && method === 'POST') { const m = { ...body, id: st.next++, hasFile: false, isAvailable: true, added: new Date().toISOString() }; st.items.push(m); return m; }
-    let m = path.match(/^\/movie\/(\d+)$/);
-    if (m && method === 'PUT') { const i = st.items.findIndex((x) => x.id === Number(m[1])); if (i >= 0) st.items[i] = { ...st.items[i], ...body }; return body; }
-  } else {
-    if (path === '/series' && method === 'GET') { const id = q.get('tvdbId'); return st.items.filter((s) => !id || s.tvdbId === Number(id)); }
-    if (path === '/series/lookup') { const id = Number((q.get('term') || '').replace('tvdb:', '')); const x = shows.find((v) => v.tvdb === id); return x ? [{ title: x.name, tvdbId: x.tvdb, tmdbId: x.id, images: [], seasons: seasonsOf(x) }] : []; }
-    if (path === '/series' && method === 'POST') { const s = { ...body, id: st.next++, added: new Date().toISOString() }; st.items.push(s); return s; }
-    let m = path.match(/^\/series\/(\d+)$/);
-    if (m && method === 'PUT') { const i = st.items.findIndex((x) => x.id === Number(m[1])); if (i >= 0) st.items[i] = { ...st.items[i], ...body }; return body; }
+function episodeCounts(t) {
+  if (t.kind === 'movie') return { total: 1, aired: t.available ? 1 : 0, onDisk: 0, wanted: t.wanted ? 1 : 0 };
+  return { total: t.episodes.length, aired: t.episodes.filter((e) => e.airDate <= today()).length, onDisk: 0, wanted: t.episodes.filter((e) => e.wanted).length };
+}
+function seasonsOf(t) {
+  const by = new Map();
+  for (const e of t.episodes) {
+    const s = by.get(e.season) ?? { season: e.season, wanted: false, episodes: 0, aired: 0, onDisk: 0 };
+    s.wanted ||= e.wanted;
+    s.episodes++;
+    if (e.airDate <= today()) s.aired++;
+    by.set(e.season, s);
   }
-  return undefined;
+  return [...by.values()].sort((a, b) => a.season - b.season);
+}
+const common = (t) => ({
+  id: t.id, kind: t.kind, tmdbId: t.tmdbId, imdbId: null, name: t.name, year: t.year, originalLanguage: 'english', status: null,
+  releaseDate: null, available: t.available, wanted: t.wanted || t.episodes.some((e) => e.wanted), source: 'request', addedAt: t.addedAt,
+  requestedBy: t.requestedBy, hasFile: false, tier: null, tierLabel: null, searching: t.searching, downloading: false, upgradeRequested: 0,
+  effectiveTier: null,
+});
+const fullTitle = (t) => ({ ...titleTemplate, ...common(t), episodes: t.episodes.map((e) => ({ ...e, file: null })), seasons: seasonsOf(t), downloads: [], schedule: [] });
+const summary = (t) => ({ ...summaryTemplate, ...common(t), episodes: episodeCounts(t) });
+
+function requestTitle(body) {
+  const kind = body?.kind;
+  const tmdbId = Number(body?.tmdbId);
+  const known = kind === 'movie' ? movies.find((m) => m.id === tmdbId) : kind === 'series' ? shows.find((x) => x.id === tmdbId) : undefined;
+  if (!known) return [404, { error: 'unknown title' }];
+  let t = grab.titles.find((x) => x.kind === kind && x.tmdbId === tmdbId);
+  if (!t) {
+    const date = kind === 'movie' ? known.release_date : known.first_air_date;
+    t = { id: grab.next++, kind, tmdbId, name: known.title ?? known.name, year: Number(date.slice(0, 4)), available: true, addedAt: new Date().toISOString(), requestedBy: null, wanted: false, searching: false, episodes: [] };
+    if (kind === 'series') {
+      let id = t.id * 1000;
+      for (const s of known.seasons.filter((x) => x.season_number > 0)) {
+        for (let e = 1; e <= s.episode_count; e++) t.episodes.push({ id: ++id, season: s.season_number, episode: e, name: `E${e}`, airDate: s.air_date, wanted: false });
+      }
+    }
+    grab.titles.push(t);
+  }
+  const seasons = Array.isArray(body.seasons) ? body.seasons.map(Number) : null;
+  if (kind === 'movie') t.wanted = true;
+  for (const e of t.episodes) if (!seasons || seasons.includes(e.season)) e.wanted = true;
+  t.searching = true;
+  t.requestedBy = body.requestedBy ?? t.requestedBy;
+  return [200, fullTitle(t)];
+}
+
+function grabRoute(method, path, q, body) {
+  let m;
+  if (method === 'GET' && path === '/health') return [200, { ...healthTemplate, titles: grab.titles.length, files: 0, downloadsActive: 0 }];
+  if (method === 'GET' && path === '/titles') {
+    const list = grab.titles.filter((t) => (!q.get('kind') || t.kind === q.get('kind')) && (!q.get('tmdb') || t.tmdbId === Number(q.get('tmdb'))));
+    return [200, list.map(summary).filter((t) => !q.get('wanted') || t.wanted === (q.get('wanted') === '1'))];
+  }
+  if (method === 'POST' && path === '/titles') return requestTitle(body);
+  if ((m = path.match(/^\/titles\/(\d+)$/)) && method === 'GET') {
+    const t = grab.titles.find((x) => x.id === Number(m[1]));
+    return t ? [200, fullTitle(t)] : [404, { error: 'not found' }];
+  }
+  if ((m = path.match(/^\/titles\/(\d+)\/search$/)) && method === 'POST') {
+    const t = grab.titles.find((x) => x.id === Number(m[1]));
+    if (!t) return [404, { error: 'not found' }];
+    t.searching = true;
+    return [200, { ...searchTemplate, id: recorded.length + 1, titleId: t.id, season: body?.season ?? null, episode: body?.episode ?? null, at: new Date().toISOString(), candidates: [] }];
+  }
+  if (method === 'GET' && path === '/downloads') return [200, []];
+  return [404, { error: `no such call: ${method} ${path}` }];
 }
 
 createServer((req, res) => {
@@ -101,12 +160,12 @@ createServer((req, res) => {
       const out = tmdb(m[1], q);
       return out === undefined ? send(404, { status_code: 34, status_message: 'The resource you requested could not be found.' }) : send(200, out);
     }
-    if ((m = p.match(/^\/(radarr|sonarr)\/api\/v3(\/.*)$/))) {
-      const kind = m[1];
-      if (req.headers['x-api-key'] !== ARR_KEY) return send(401, { message: 'Unauthorized' });
-      if (req.method !== 'GET') recorded.push({ service: kind, method: req.method, path: m[2], body });
-      const out = arr(kind, kind === 'radarr' ? radarr : sonarr, req.method, m[2], q, body);
-      return out === undefined ? send(404, { message: 'NotFound' }) : send(200, out);
+    if ((m = p.match(/^\/grab(\/.*)$/))) {
+      // as jellyboost-grab: every call but /health needs the bearer token
+      if (m[1] !== '/health' && req.headers.authorization !== `Bearer ${GRAB_TOKEN}`) return send(401, example('grab-error-unauthorized'));
+      if (req.method !== 'GET') recorded.push({ service: 'grab', method: req.method, path: m[1], body });
+      const [code, out] = grabRoute(req.method, m[1], q, body);
+      return send(code, out);
     }
     send(404, { message: 'stub: unknown ' + req.method + ' ' + p });
   });
