@@ -15,7 +15,7 @@ public static class PosterChoice
 {
     /// <summary>
     /// The image Jellyfin saves when a title is added to a library in <paramref name="libraryLanguage"/>: upstream ranks all of
-    /// TMDB's images with <see cref="EnumerableExtensions.OrderByLanguageDescending"/> (that language, then none, then English,
+    /// TMDB's images with <see cref="EnumerableExtensions.OrderByLanguageDescending"/> (that language, then English, then none,
     /// then the rest; then vote average to one decimal, then vote count) and keeps the first.
     /// </summary>
     /// <typeparam name="T">The image type.</typeparam>

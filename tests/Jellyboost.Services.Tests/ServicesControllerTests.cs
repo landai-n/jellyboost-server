@@ -33,7 +33,7 @@ public sealed class ServicesControllerTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "jellyboost-grab", "service.json"), """{"name":"jellyboost-grab","url":"http://127.0.0.1:7980","token":"tok","version":"1.0.0"}""");
         _registry = new ServiceRegistry(new ServiceRegistryOptions { Directory = _dir }, NullLogger<ServiceRegistry>.Instance);
         _registry.Scan();
-        _host.Setup(h => h.ApplicationVersionString).Returns("10.11.11-jb.4");
+        _host.Setup(h => h.ApplicationVersionString).Returns("12.4-jb.4");
         _library.Setup(l => l.GetVirtualFolders()).Returns([new VirtualFolderInfo { Locations = ["/media/movies", "/media/series/"] }]);
     }
 
@@ -98,7 +98,7 @@ public sealed class ServicesControllerTests : IDisposable
     {
         var ok = Controller().Ping();
 
-        Assert.Equal("""{ name = jellyboost-grab, jellyboostVersion = 10.11.11-jb.4 }""", ok.Value!.ToString());
+        Assert.Equal("""{ name = jellyboost-grab, jellyboostVersion = 12.4-jb.4 }""", ok.Value!.ToString());
     }
 
     [Fact]

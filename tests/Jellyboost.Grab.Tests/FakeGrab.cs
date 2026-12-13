@@ -128,6 +128,8 @@ public sealed class FakeGrab : HttpMessageHandler, IHttpClientFactory
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        // a real handler gives up on a cancelled request; .NET 10 no longer does it for us when reading buffered content
+        cancellationToken.ThrowIfCancellationRequested();
         var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
         var recorded = new GrabRequest(request.Method.Method, request.RequestUri!.AbsolutePath, request.RequestUri.Query.TrimStart('?'), request.Headers.Authorization?.ToString(), body);
         lock (_gate)

@@ -7,12 +7,13 @@ namespace Jellyboost.Discover.Tests;
 public sealed class PosterChoiceTests
 {
     [Fact]
-    public void TheLibraryTakesItsLanguageThenNoneThenEnglishThenTheRest()
+    public void TheLibraryTakesItsLanguageThenEnglishThenNoneThenTheRest()
     {
+        // Jellyfin 12.x ranks English before no language (10.11 had them the other way round)
         var posters = new[] { P("/de", "de", 9.9), P("/en", "en", 9), P("/xx", "xx", 8), P("/fr", "fr", 1) };
         Assert.Equal("/fr", PosterChoice.LibraryPick(posters, "fr")?.FilePath);
-        Assert.Equal("/xx", PosterChoice.LibraryPick(posters, "it")?.FilePath);
-        Assert.Equal("/en", PosterChoice.LibraryPick(posters.Where(p => p.Language != "xx"), "it")?.FilePath);
+        Assert.Equal("/en", PosterChoice.LibraryPick(posters, "it")?.FilePath);
+        Assert.Equal("/xx", PosterChoice.LibraryPick(posters.Where(p => p.Language != "en"), "it")?.FilePath);
         Assert.Equal("/de", PosterChoice.LibraryPick(posters.Where(p => p.Language == "de"), "it")?.FilePath);
         Assert.Null(PosterChoice.LibraryPick(Array.Empty<Img>(), "fr"));
     }
