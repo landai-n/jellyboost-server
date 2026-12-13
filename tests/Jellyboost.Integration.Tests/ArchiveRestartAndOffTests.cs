@@ -123,6 +123,38 @@ public sealed class ArchiveRestartAndOffTests
         _out.WriteLine("archiving off: the scan removed the item, as stock Jellyfin does");
     }
 
+    [Fact]
+    public async Task UpgradeMigration_LinkedChildren_KeepsArchivedItems()
+    {
+        // Jellyfin 12.0's MigrateLinkedChildren deletes every item whose path is outside every library location while all
+        // locations are readable, and an archived item's path is on LTS. It runs before the archive gate is set.
+        using var f = new ArchiveFactory(new ArchiveFactoryOptions(Enabled: true));
+        var h = new Harness(f, _out);
+        var lib = await h.AddLib("movies-migrate", CollectionTypeOptions.movies, "Movie");
+        var archivedFile = Harness.MakeFake(Path.Combine(lib, "Archived Movie (2018)", "Archived Movie (2018).mkv"), 3331);
+        var keptFile = Harness.MakeFake(Path.Combine(lib, "Library Movie (2018)", "Library Movie (2018).mkv"), 3332); // keeps the location readable
+        await h.Scan();
+        var archived = (Video)h.Lib.FindByPath(archivedFile, false)!;
+        var kept = (Video)h.Lib.FindByPath(keptFile, false)!;
+        var row = await h.Mover.ArchiveFileAsync(new ArchiveFileRequest(archivedFile, lib, [archived.Id]), CancellationToken.None);
+        Assert.Equal(row.LtsPath, h.Lib.GetItemById(archived.Id)!.Path);
+
+        ArchiveGate.Current = NullArchiveInventory.Instance; // as while migrations run: the hosted services have not started
+        try
+        {
+            var type = typeof(Jellyfin.Server.Startup).Assembly.GetType("Jellyfin.Server.Migrations.Routines.MigrateLinkedChildren", throwOnError: true)!;
+            var routine = ActivatorUtilities.CreateInstance(h.Services, type);
+            type.GetMethod("Perform")!.Invoke(routine, null);
+        }
+        finally
+        {
+            f.MakeCurrent();
+        }
+
+        Assert.NotNull(h.Lib.GetItemById(archived.Id));
+        Assert.NotNull(h.Lib.GetItemById(kept.Id));
+    }
+
     private sealed class Harness : ArchiveTestBase
     {
         public Harness(ArchiveFactory factory, ITestOutputHelper output)

@@ -34,19 +34,50 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
     private readonly ILibraryManager _libraryManager;
     private readonly IServerApplicationHost _appHost;
     private readonly IServerApplicationPaths _appPaths;
+    private readonly Jellyboost.Abstractions.IArchiveInventory _archive; // JELLYBOOST: archived items live outside every library location
 
     public MigrateLinkedChildren(
         ILoggerFactory loggerFactory,
         IDbContextFactory<JellyfinDbContext> dbProvider,
         ILibraryManager libraryManager,
         IServerApplicationHost appHost,
-        IServerApplicationPaths appPaths)
+        IServerApplicationPaths appPaths,
+        Jellyboost.Abstractions.IArchiveInventory archive)
     {
         _logger = loggerFactory.CreateLogger<MigrateLinkedChildren>();
         _dbProvider = dbProvider;
         _libraryManager = libraryManager;
         _appHost = appHost;
         _appPaths = appPaths;
+        _archive = archive;
+    }
+
+    // JELLYBOOST: an archived item's file is on LTS, outside every library location, and the archive gate is not
+    // set yet while migrations run (ArchiveStartup is a hosted service): ask the inventory directly. Its path test
+    // is a prefix check on the configured LTS root, so it needs neither the loaded inventory nor the disk.
+    private bool IsArchived(string? path) => !string.IsNullOrEmpty(path) && _archive.IsArchivedPath(_appHost.ExpandVirtualPath(path));
+
+    // JELLYBOOST: keeps the archived ones out of a list of items to delete
+    private List<Guid> WithoutArchived(JellyfinDbContext context, List<Guid> ids, string description)
+    {
+        if (ids.Count == 0 || !_archive.IsEnabled)
+        {
+            return ids;
+        }
+
+        var archived = context.BaseItems
+            .WhereOneOrMany(ids, b => b.Id)
+            .Select(b => new { b.Id, b.Path })
+            .AsEnumerable()
+            .Where(b => IsArchived(b.Path))
+            .Select(b => b.Id)
+            .ToHashSet();
+        if (archived.Count > 0)
+        {
+            _logger.LogInformation("Keeping {Count} archived items among the {Description}.", archived.Count, description);
+        }
+
+        return ids.Where(id => !archived.Contains(id)).ToList();
     }
 
     /// <inheritdoc/>
@@ -308,6 +339,7 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
             .Select(x => x.ChildId)
             .Distinct()
             .ToList();
+        wrongTypeChildIds = WithoutArchived(context, wrongTypeChildIds, "wrong-type alternate version items"); // JELLYBOOST: a scan cannot recreate a version whose file is on LTS
 
         if (wrongTypeChildIds.Count == 0)
         {
@@ -335,6 +367,7 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
             .Where(b => !context.LinkedChildren.Any(lc => lc.ChildId.Equals(b.Id)))
             .Select(b => b.Id)
             .ToList();
+        orphanedVersionIds = WithoutArchived(context, orphanedVersionIds, "orphaned alternate version BaseItems"); // JELLYBOOST: an archived version is linked by its library path, which its item no longer carries
 
         if (orphanedVersionIds.Count == 0)
         {
@@ -429,6 +462,7 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
         // still look healthy enough to act on.
         var itemsInMissingLibraries = GetItemsInMissingLibraries(context, virtualFolders);
         var skippedMissingLibraryItems = 0;
+        var skippedArchivedItems = 0; // JELLYBOOST
 
         var staleIds = new List<Guid>();
         var checkedCount = 0;
@@ -454,6 +488,13 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
             // Skip items stored under internal metadata (images, subtitles, trickplay, etc.)
             if (path.StartsWith(internalMetadataPath, StringComparison.OrdinalIgnoreCase))
             {
+                continue;
+            }
+
+            // JELLYBOOST: an archived file is on LTS, outside every library location, and is not stale
+            if (IsArchived(path))
+            {
+                skippedArchivedItems++;
                 continue;
             }
 
@@ -489,6 +530,11 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
             }
 
             // Otherwise: item is under an inaccessible location — skip (storage may be offline)
+        }
+
+        if (skippedArchivedItems > 0)
+        {
+            _logger.LogInformation("Keeping {Count} archived items, whose files are on the archive disk.", skippedArchivedItems); // JELLYBOOST
         }
 
         if (skippedMissingLibraryItems > 0)
