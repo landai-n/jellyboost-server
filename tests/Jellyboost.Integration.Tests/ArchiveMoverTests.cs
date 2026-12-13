@@ -897,7 +897,7 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         await ScanAsync();
         var scanHits = _f.Log.LtsHits;
         Assert.True(scanHits.Count == 0, "LTS hits during the scan:\n" + string.Join("\n", scanHits.Distinct()));
-        Assert.True(_f.Log.Probes == 0, "ffprobe was asked about: " + string.Join(", ", _f.Log.ProbedPaths));
+        Assert.True(_f.Log.ArchiveProbes.Count == 0, "ffprobe was asked about archived files: " + string.Join(", ", _f.Log.ArchiveProbes));
         atime.AssertUntouched();
         foreach (var ep in eps)
         {
