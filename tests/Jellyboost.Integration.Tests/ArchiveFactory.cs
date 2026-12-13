@@ -179,6 +179,29 @@ public class ArchiveFactory : JellyfinApplicationFactory
 
     public AccessLog Log { get; }
 
+    /// <summary>
+    /// Points the process-wide statics at this server again: Jellyfin's (BaseItem.LibraryManager, ProviderManager and the
+    /// like) and the archive's gates. Every server started in the process sets them, and stopping one clears the gates, so a
+    /// test that ran a second server on the same data (a restart) left them on a disposed one. Called before each test.
+    /// </summary>
+    public void MakeCurrent()
+    {
+        var host = Services.GetRequiredService<MediaBrowser.Controller.IServerApplicationHost>();
+        typeof(Emby.Server.Implementations.ApplicationHost)
+            .GetMethod("SetStaticProperties", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(host, null);
+
+        // as the hosted services set them at startup (ArchiveStartup, ArchiveTriggers, PrerollWarmup, LanguageImageService)
+        var inventory = Services.GetRequiredService<ArchiveInventory>();
+        Jellyboost.Abstractions.ArchiveGate.Current = inventory.IsEnabled ? inventory : Jellyboost.Abstractions.NullArchiveInventory.Instance;
+        Jellyboost.Abstractions.ArchiveGate.Readers = inventory.IsEnabled
+            ? Services.GetRequiredService<Jellyboost.Abstractions.IFileReaderRegistry>()
+            : Jellyboost.Abstractions.NullFileReaderRegistry.Instance;
+        Jellyboost.Abstractions.ArchiveGate.Activity = inventory.IsEnabled ? Services.GetRequiredService<ArchiveTriggers>() : null;
+        Jellyboost.Abstractions.ArchiveGate.Preroll = Services.GetRequiredService<PrerollWarmup>();
+        Jellyboost.Abstractions.LanguageImageGate.Current = Services.GetService<Jellyboost.Languages.Images.LanguageImageIndex>();
+    }
+
     private static string NewRoot() => Environment.GetEnvironmentVariable("JB_TEST_ROOT") is { Length: > 0 } r
         ? Path.Combine(r, "jb-" + Guid.NewGuid().ToString("N")[..8])
         : Path.Combine(Path.GetTempPath(), "jb-archive-" + Guid.NewGuid().ToString("N")[..8]);

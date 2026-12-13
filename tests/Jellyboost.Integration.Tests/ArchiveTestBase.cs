@@ -29,6 +29,8 @@ public abstract class ArchiveTestBase
     {
         _f = factory;
         _out = output;
+        // a restart test may have left the process-wide statics on a disposed server
+        factory.MakeCurrent();
     }
 
     protected ILibraryManager Library => _f.Services.GetRequiredService<ILibraryManager>();
