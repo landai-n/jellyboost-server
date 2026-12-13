@@ -7,14 +7,14 @@ on:
         description: Server image to test (e.g. ghcr.io/landai-n/jellyboost-server:tag)
         type: string
         required: false
-        default: jellyfin/jellyfin:10.11.11
+        default: jellyfin/jellyfin:12.4
   workflow_dispatch:
     inputs:
       image:
         description: Server image to test
         type: string
         required: false
-        default: jellyfin/jellyfin:10.11.11
+        default: jellyfin/jellyfin:12.4
 
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
           IMAGE: ${{ inputs.image }}
           # Jellyboost-only checks (splashscreen, default theme) apply when the image is the fork's.
           JB_FORK: ${{ contains(inputs.image, 'jellyboost') && '1' || '0' }}
-        run: ./e2e/run.sh --image "${IMAGE:-jellyfin/jellyfin:10.11.11}"
+        run: ./e2e/run.sh --image "${IMAGE:-jellyfin/jellyfin:12.4}"
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

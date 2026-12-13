@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
 done
-export JB_IMAGE="${JB_IMAGE:-jellyfin/jellyfin:10.11.11}"
+export JB_IMAGE="${JB_IMAGE:-jellyfin/jellyfin:12.4}"
 export JB_PORT="${JB_PORT:-8096}"
 export JB_URL="http://localhost:$JB_PORT"
 export JB_STUB_PORT="${JB_STUB_PORT:-8097}"
@@ -24,10 +24,13 @@ DC=(docker compose -f "$E2E/docker-compose.yml")
 ART="$E2E/artifacts"
 rm -rf "$ART" "$E2E/.cache/creds.json"; mkdir -p "$ART"
 
-# expected version = tag of the image if it looks like a version, else 10.11.11
+# expected version = tag of the image if it looks like a version, else 12.4.0; the server reports three parts,
+# 12.x tags have two (12.4, 12.4-jb.N)
 if [ -z "${JB_EXPECT_VERSION:-}" ]; then
-  tag="${JB_IMAGE##*:}"; tag="${tag#v}"
-  if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then export JB_EXPECT_VERSION="${tag%%-*}"; else export JB_EXPECT_VERSION="10.11.11"; fi
+  tag="${JB_IMAGE##*:}"; tag="${tag#v}"; tag="${tag%%-*}"
+  if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then export JB_EXPECT_VERSION="$tag"
+  elif [[ "$tag" =~ ^[0-9]+\.[0-9]+$ ]]; then export JB_EXPECT_VERSION="$tag.0"
+  else export JB_EXPECT_VERSION="12.4.0"; fi
 fi
 
 status=0

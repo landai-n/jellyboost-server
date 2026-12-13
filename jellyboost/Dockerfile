@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1.7-labs
 #
 # Jellyboost server image. Runtime layout mirrors the official jellyfin/jellyfin image
-# (github.com/jellyfin/jellyfin-packaging, docker/Dockerfile @ v10.11.11-202606061137): the server is
+# (github.com/jellyfin/jellyfin-packaging, docker/Dockerfile @ v12.4-202610261649): the server is
 # published self-contained (no separate .NET runtime in the final image) onto debian:trixie-slim.
 #
 # Build (from the server/ directory, with jellyboost-web checked out next to it):
 #   docker buildx build --platform linux/amd64 -f jellyboost/Dockerfile --build-context web=../web \
-#       --build-arg JELLYFIN_VERSION=10.11.11 -t jellyboost-server:dev --load .
+#       --build-arg JELLYFIN_VERSION=12.4.0 -t jellyboost-server:dev --load .
 #
 # The `web` build context is REQUIRED: it must point at the jellyboost-web source tree
 # (CI checks out landai-n/jellyboost-web at the ref pinned in jellyboost/web.ref).
@@ -14,10 +14,10 @@
 # installs amd64-only Intel .debs). The web and server build stages run on the builder's native platform
 # ($BUILDPLATFORM); the web output is platform-independent and the server is cross-published for linux-x64.
 
-ARG DOTNET_VERSION=9.0
-ARG NODEJS_VERSION=22
+ARG DOTNET_VERSION=10.0
+ARG NODEJS_VERSION=24
 ARG OS_VERSION=trixie
-ARG FFMPEG_PACKAGE=jellyfin-ffmpeg7
+ARG FFMPEG_PACKAGE=jellyfin-ffmpeg8
 
 # Preview trailers (src/Jellyboost.Trailers): yt-dlp, and the JavaScript runtime it needs for YouTube.
 # The server keeps an updated copy of yt-dlp in its data folder; this one is the starting point.
@@ -26,12 +26,12 @@ ARG YTDLP_SHA256=767ba9dce7052aa196f8b12652f433d76de128ba168966fa84b6394d5e6c679
 ARG DENO_VERSION=2.9.8
 ARG DENO_SHA256=e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
 
-# https://github.com/intel/compute-runtime/releases (versions as pinned by jellyfin-packaging for 10.11.11)
+# https://github.com/intel/compute-runtime/releases (versions as pinned by jellyfin-packaging for 12.4)
 ARG GMMLIB_VER=22.10.0
 # >= Gen12 graphics (current)
-ARG IGC2_VER=2.34.4
-ARG IGC2_BUILD=21428
-ARG NEO_VER=26.18.38308.1
+ARG IGC2_VER=2.41.5
+ARG IGC2_BUILD=22716
+ARG NEO_VER=26.35.39758.10
 # <= Gen11 graphics (legacy)
 ARG IGC1_LEGACY_VER=1.0.17537.24
 ARG NEO_LEGACY_VER=24.35.30872.36
@@ -136,7 +136,7 @@ RUN apt-get update \
   | gpg --dearmor -o /etc/apt/keyrings/jellyfin.gpg \
  && printf '%s\n' \
     'Types: deb' \
-    'URIs: https://repo.jellyfin.org/debian' \
+    'URIs: https://repo.jellyfin.org/master/debian' \
     "Suites: ${OS_VERSION}" \
     'Components: main' \
     'Architectures: amd64' \

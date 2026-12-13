@@ -9,7 +9,7 @@ services:
       - ./.cache/media:/src:ro
       - jb-e2e-media:/media
   jellyfin:
-    image: ${JB_IMAGE:-jellyfin/jellyfin:10.11.11}
+    image: ${JB_IMAGE:-jellyfin/jellyfin:12.4}
     container_name: jb-e2e-server
     ports:
       - "${JB_PORT:-8096}:8096"

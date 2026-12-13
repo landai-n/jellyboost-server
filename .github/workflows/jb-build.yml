@@ -2,7 +2,7 @@ name: Jellyboost build
 
 # Quick release: builds the image for a tag and pushes it, nothing else (no tests, no compatibility checks, no e2e).
 # The full pipeline (jb-ci.yml) runs for the scheduled upstream syncs, or by hand with `full: true`.
-#   gh workflow run jb-build.yml -R landai-n/jellyboost-server --ref v10.11.11-jb.N
+#   gh workflow run jb-build.yml -R landai-n/jellyboost-server --ref v12.4-jb.N
 on:
   workflow_dispatch:
 
@@ -52,7 +52,7 @@ jobs:
         if: ${{ steps.refs.outputs.grab_commit != 'unset' }}
         run: |
           docker run --rm -v "$PWD":/src -v "$PWD/jellyboost/grab-contract":/contract:ro -e JELLYBOOST_GRAB_CONTRACT_DIR=/contract \
-            -w /src mcr.microsoft.com/dotnet/sdk:9.0 dotnet test tests/Jellyboost.Services.Tests -c Release --filter "FullyQualifiedName~ContractTests"
+            -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test tests/Jellyboost.Services.Tests -c Release --filter "FullyQualifiedName~ContractTests"
 
       - name: Prepare web build context
         run: rm -rf web/.git

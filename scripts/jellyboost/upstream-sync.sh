@@ -58,7 +58,7 @@ out() { # step output
   printf '[output] %s=%s\n' "$1" "$2" >&2
 }
 
-STABLE_RE='^v[0-9]+\.[0-9]+\.[0-9]+$' # stable only: no -rc / -beta / suffixes
+STABLE_RE='^v[0-9]+\.[0-9]+(\.[0-9]+)?$' # stable only: no -rc / -beta / suffixes; 12.x tags have two parts (v12.4)
 
 setup_git() {
   git config user.name >/dev/null 2>&1 || git config user.name "jellyboost-sync-bot"
