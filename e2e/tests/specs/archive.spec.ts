@@ -231,10 +231,13 @@ test.beforeAll(async ({ baseURL }) => {
     const r = await ok('/Items?Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode&Fields=Path');
     return (r.Items as any[]).filter((i) => (i.Path ?? '').startsWith('/media/Archive'));
   };
-  const all = await waitFor('archive libraries scanned', async () => {
+  let seen = 'nothing yet';
+  const all = await waitFor('archive libraries scanned (want 5 movies, 1 series, 2 seasons, 6 episodes)', async () => {
     const items = await lookup();
     const n = (t: string) => items.filter((i) => i.Type === t).length;
-    return n('Movie') === 5 && n('Series') === 1 && n('Season') === 2 && n('Episode') === 6 ? items : false;
+    seen = `${n('Movie')} movies, ${n('Series')} series, ${n('Season')} seasons, ${n('Episode')} episodes`;
+    if (n('Movie') === 5 && n('Series') === 1 && n('Season') === 2 && n('Episode') === 6) return items;
+    throw new Error(`last seen: ${seen}`);
   }, 240_000 * scale, 2000);
   for (const l of 'ABCDE') M[l as keyof typeof M] = all.find((i) => i.Type === 'Movie' && i.Name.startsWith(`Arch Movie ${l}`)).Id;
   seriesId = all.find((i) => i.Type === 'Series').Id;
