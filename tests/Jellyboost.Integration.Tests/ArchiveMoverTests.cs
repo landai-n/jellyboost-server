@@ -1154,9 +1154,30 @@ public sealed class ArchiveMoverTests : ArchiveTestBase, IClassFixture<ArchiveFa
         ArchiveGate.ReleaseOwner(leaked);
         await StopAsync(client, movie.Id);
         Assert.Equal(bytes.Length, new FileInfo(row.LtsPath).Length);
+        EndLeases(row.LtsPath);
     }
 
     // ================================================================ helpers
+
+    /// <summary>
+    /// Ends the readers left on a path, the extraction lease above among them (2 minutes, with no end hook): the tests of the
+    /// class that run after this one need an idle LTS, and xunit v3 may run them within those 2 minutes.
+    /// </summary>
+    private void EndLeases(string path)
+    {
+        var byPath = (System.Collections.IDictionary)typeof(FileReaderRegistry)
+            .GetField("_byPath", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(Readers)!;
+        if (byPath[path] is System.Collections.IEnumerable leases)
+        {
+            foreach (var lease in leases.Cast<IDisposable>().ToList())
+            {
+                lease.Dispose();
+            }
+        }
+
+        Assert.Equal(0, Readers.Count(path));
+    }
 
     private static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
