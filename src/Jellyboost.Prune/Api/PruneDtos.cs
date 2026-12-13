@@ -48,6 +48,12 @@ public class JellyboostPruneNotice
     /// <summary>Gets or sets who kept it (administrator views only).</summary>
     public string? ResolvedByName { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the calling user is the one who resolved it: who kept it, or whose "Keep forever" withdrew
+    /// it. Only that person, or an administrator, may undo a keep.
+    /// </summary>
+    public bool ResolvedByYou { get; set; }
+
     /// <summary>Gets or sets why it was withdrawn (administrator views only).</summary>
     public string? Reason { get; set; }
 
@@ -93,6 +99,15 @@ public class JellyboostPruneKeepForeverState
 
     /// <summary>Gets or sets when it was kept (UTC).</summary>
     public DateTime? KeptAt { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the calling user is the one who kept it (its own flag, or its series').</summary>
+    public bool KeptByYou { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether setting it found it already kept (by anyone, itself or through its series): nothing
+    /// changed. Only the answer to setting it carries it; reads leave it false.
+    /// </summary>
+    public bool AlreadyKept { get; set; }
 
     /// <summary>Gets or sets the notices announced in place of those withdrawn by setting it (empty otherwise).</summary>
     public JellyboostPruneNotice[] Replacements { get; set; } = [];
@@ -171,6 +186,13 @@ public class JellyboostPruneKeepResult
 {
     /// <summary>Gets or sets the notice, now kept.</summary>
     public JellyboostPruneNotice? Kept { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the title was already kept before this request: nothing changed, no replacement was
+    /// announced, and the notice still names the first keeper (<see cref="JellyboostPruneNotice.ResolvedAt"/>,
+    /// <see cref="JellyboostPruneNotice.ResolvedByYou"/>).
+    /// </summary>
+    public bool AlreadyKept { get; set; }
 
     /// <summary>Gets or sets the notices announced to free the same space, each with a full countdown.</summary>
     public JellyboostPruneNotice[] Replacements { get; set; } = [];
