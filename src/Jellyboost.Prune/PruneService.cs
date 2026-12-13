@@ -171,9 +171,31 @@ public sealed class PruneService : IDisposable
         }
 
         return (await _notices.PendingAsync(ct).ConfigureAwait(false))
-            .Where(n => _libraryManager.GetItemById(n.ItemId) is { } item && item.IsVisibleStandalone(user))
+            .Where(n => IsVisible(n, user))
             .ToArray();
     }
+
+    /// <summary>
+    /// Keeps the notices a user may see, whatever their state: those for titles the user can see (library access and parental rating),
+    /// the rule of <see cref="GetVisibleNoticesAsync"/>. Every notice a non-administrator is sent goes through it.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="notices">The notices.</param>
+    /// <returns>The notices the user may see, in the same order; none when the user does not exist.</returns>
+    public IReadOnlyList<PruneNotice> FilterVisible(Guid userId, IEnumerable<PruneNotice> notices)
+    {
+        var user = _users.GetUserById(userId);
+        return user is null ? [] : notices.Where(n => IsVisible(n, user)).ToArray();
+    }
+
+    /// <summary>Gets one notice, whatever its state.</summary>
+    /// <param name="noticeId">The notice.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The notice, or null when there is none.</returns>
+    public Task<PruneNotice?> GetNoticeAsync(Guid noticeId, CancellationToken ct) => _notices.GetAsync(noticeId, ct);
+
+    private bool IsVisible(PruneNotice notice, Jellyfin.Database.Implementations.Entities.User user)
+        => _libraryManager.GetItemById(notice.ItemId) is { } item && item.IsVisibleStandalone(user);
 
     /// <summary>Gets every notice, newest first (the audit log).</summary>
     /// <param name="ct">The cancellation token.</param>
@@ -417,12 +439,27 @@ public sealed class PruneService : IDisposable
         }
     }
 
-    /// <summary>Undoes a keep (a misclick): the title is announced again and the notices that replaced it are withdrawn.</summary>
+    /// <summary>Undoes a keep (a misclick) for whoever kept it: the title is announced again and the notices that replaced it are withdrawn.</summary>
     /// <param name="noticeId">The kept notice.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <param name="at">The current time (UTC); tests pass their own.</param>
     /// <returns>The notice as it is now, or null when it does not exist; <see cref="PruneKeepResult.Outcome"/> is <c>not-kept</c> when there is nothing to undo.</returns>
-    public async Task<PruneKeepResult> UndoKeepAsync(Guid noticeId, CancellationToken ct, DateTime? at = null)
+    public Task<PruneKeepResult> UndoKeepAsync(Guid noticeId, CancellationToken ct, DateTime? at = null)
+        => UndoKeepAsync(noticeId, null, ct, at);
+
+    /// <summary>
+    /// Undoes a keep (a misclick): the title is announced again and the notices that replaced it are withdrawn. Only the person who
+    /// kept it may undo it, unless <paramref name="userId"/> is null (an administrator: anyone's keep).
+    /// </summary>
+    /// <param name="noticeId">The kept notice.</param>
+    /// <param name="userId">Who undoes it; null for an administrator, who may undo anyone's keep.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <param name="at">The current time (UTC); tests pass their own.</param>
+    /// <returns>
+    /// The notice as it is now, or null when it does not exist; <see cref="PruneKeepResult.Outcome"/> is <c>undone</c>, <c>not-found</c>,
+    /// <c>not-kept</c> when there is nothing to undo (not kept, or kept over 24 hours ago), or <c>not-keeper</c> when someone else kept it.
+    /// </returns>
+    public async Task<PruneKeepResult> UndoKeepAsync(Guid noticeId, Guid? userId, CancellationToken ct, DateTime? at = null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -437,6 +474,11 @@ public sealed class PruneService : IDisposable
             if (notice.State != PruneNotice.Kept || notice.ResolvedAt < now - Night)
             {
                 return new PruneKeepResult("not-kept", notice, []);
+            }
+
+            if (userId is { } caller && !(notice.ResolvedBy is { } keeper && keeper.Equals(caller)))
+            {
+                return new PruneKeepResult("not-keeper", notice, []);
             }
 
             foreach (var replacement in (await _notices.PendingAsync(ct).ConfigureAwait(false)).Where(n => n.ReplacesNoticeId == noticeId))
