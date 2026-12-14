@@ -34,6 +34,9 @@ export async function uiLogin(page: Page, who: { username: string; password: str
   await page.fill('#txtManualName', who.username);
   await page.fill('#txtManualPassword', who.password);
   await page.getByRole('button', { name: /sign in/i }).click();
+  // the cursor stays where Sign in was, and whatever card the home page draws under it gets the hover preview, which
+  // fetches the item (and prewarms it when it is archived): park it in the corner so only a test that hovers hovers
+  await page.mouse.move(0, 0);
   await page.waitForURL(/#\/home/, { timeout: 30_000 });
 }
 
