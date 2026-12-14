@@ -12,7 +12,7 @@ export async function token(baseURL: string, who: { username: string; password: 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Emby-Authorization': 'MediaBrowser Client="jb-e2e", Device="e2e", DeviceId="jb-e2e-api", Version="1.0"',
+      Authorization: 'MediaBrowser Client="jb-e2e", Device="e2e", DeviceId="jb-e2e-api", Version="1.0"',
     },
     body: JSON.stringify({ Username: who.username, Pw: who.password }),
   });
@@ -23,7 +23,7 @@ export async function token(baseURL: string, who: { username: string; password: 
 export async function items(baseURL: string, query: string): Promise<any> {
   const t = await token(baseURL);
   const r = await fetch(`${baseURL}/Items?Recursive=true&${query}`, {
-    headers: { 'X-Emby-Token': t },
+    headers: { Authorization: `MediaBrowser Token="${t}"` },
   });
   return r.json();
 }

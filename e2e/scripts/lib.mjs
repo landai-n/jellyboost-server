@@ -10,7 +10,7 @@ const AUTH = 'MediaBrowser Client="jb-e2e", Device="e2e", DeviceId="jb-e2e-devic
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function api(path, { method = 'GET', body, token, raw } = {}) {
-  const headers = { 'X-Emby-Authorization': token ? `${AUTH}, Token="${token}"` : AUTH };
+  const headers = { Authorization: token ? `${AUTH}, Token="${token}"` : AUTH };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res;
   for (let i = 0; ; i++) {

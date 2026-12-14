@@ -32,7 +32,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function call(path: string, opts: { method?: string; body?: unknown; t?: string } = {}) {
   const r = await fetch(`${base}${path}`, {
     method: opts.method ?? 'GET',
-    headers: { 'X-Emby-Token': opts.t ?? tok, ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `MediaBrowser Token="${opts.t ?? tok}"`, ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   const text = await r.text();
@@ -151,7 +151,7 @@ async function readersGone(label: string, timeoutMs = 60_000 * scale) {
 
 const streamUrl = (id: string) => `${base}/Videos/${id}/stream?static=true&mediaSourceId=${id}`;
 async function rangeGet(url: string, start: number, end: number) {
-  const r = await fetch(url, { headers: { 'X-Emby-Token': tok, Range: `bytes=${start}-${end}` } });
+  const r = await fetch(url, { headers: { Authorization: `MediaBrowser Token="${tok}"`, Range: `bytes=${start}-${end}` } });
   const buf = Buffer.from(await r.arrayBuffer());
   return { status: r.status, contentRange: r.headers.get('content-range'), buf };
 }
@@ -163,7 +163,7 @@ function holdStream(url: string) {
   let bytes = 0;
   let status = 0;
   let closed = false;
-  const req = http.get(url, { headers: { 'X-Emby-Token': tok } }, (res) => {
+  const req = http.get(url, { headers: { Authorization: `MediaBrowser Token="${tok}"` } }, (res) => {
     status = res.statusCode ?? 0;
     res.on('readable', () => { /* read() below */ });
     const timer = setInterval(() => {
@@ -399,7 +399,7 @@ test('library scan leaves items, user data and images unchanged and touches noth
     return out.sort((a, b) => a.Id.localeCompare(b.Id));
   };
   const imgSha = async () => {
-    const r = await fetch(`${base}/Items/${M.A}/Images/Primary`, { headers: { 'X-Emby-Token': tok } });
+    const r = await fetch(`${base}/Items/${M.A}/Images/Primary`, { headers: { Authorization: `MediaBrowser Token="${tok}"` } });
     return { status: r.status, sha: sha(Buffer.from(await r.arrayBuffer())) };
   };
   const before = await snapshot();
@@ -445,11 +445,11 @@ test('direct play of an archived movie: static stream with ranges returns the ri
     expect(sha(r.buf), `sha of range ${s}-${e}`).toBe(sha(src.subarray(s, e + 1)));
     results.push({ s, e, sha: sha(r.buf).slice(0, 12) });
   }
-  const full = await fetch(url, { headers: { 'X-Emby-Token': tok } });
+  const full = await fetch(url, { headers: { Authorization: `MediaBrowser Token="${tok}"` } });
   expect(full.status).toBe(200);
   expect(sha(Buffer.from(await full.arrayBuffer()))).toBe(sha(src));
   // open-ended and suffix ranges
-  const open = await fetch(url, { headers: { 'X-Emby-Token': tok, Range: `bytes=${src.length - 100}-` } });
+  const open = await fetch(url, { headers: { Authorization: `MediaBrowser Token="${tok}"`, Range: `bytes=${src.length - 100}-` } });
   expect(open.status).toBe(206);
   expect(Buffer.from(await open.arrayBuffer()).equals(src.subarray(src.length - 100))).toBe(true);
 
@@ -498,7 +498,7 @@ test('HLS transcode of an archived movie works from LTS with real ffmpeg', async
   const got: Array<{ seg: string; bytes: number }> = [];
   for (const seg of segs.slice(0, 3)) {
     const u = new URL(seg, variantUrl);
-    const r = await fetch(u, { headers: { 'X-Emby-Token': tok } });
+    const r = await fetch(u, { headers: { Authorization: `MediaBrowser Token="${tok}"` } });
     expect(r.status, seg).toBe(200);
     const b = Buffer.from(await r.arrayBuffer());
     expect(b.length, seg).toBeGreaterThan(188 * 10);

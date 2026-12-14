@@ -35,7 +35,7 @@ test('web UI is served at /web and login works, home loads', async ({ page }) =>
 test('Movies library shows 2 items', async ({ page, baseURL }) => {
   await uiLogin(page);
   const tok = await token(baseURL!);
-  const views = await (await fetch(`${baseURL}/UserViews`, { headers: { 'X-Emby-Token': tok } })).json();
+  const views = await (await fetch(`${baseURL}/UserViews`, { headers: { Authorization: `MediaBrowser Token="${tok}"` } })).json();
   const movies = views.Items.find((v: any) => v.Name === 'Movies');
   expect(movies, 'Movies view exists').toBeTruthy();
   await page.goto(`/web/index.html#/movies?topParentId=${movies.Id}&collectionType=movies`);
@@ -76,7 +76,7 @@ test('fork: /Branding/Splashscreen serves the bundled Jellyboost splash', async 
   test.skip(!fork, 'JB_FORK != 1');
   // Anonymous callers get 404 unless Branding.SplashscreenEnabled is on (upstream default: off); admins always
   // get the image, so authenticate to test the fork's file hook independently of that setting.
-  const r = await fetch(`${baseURL}/Branding/Splashscreen`, { headers: { 'X-Emby-Token': await token(baseURL!) } });
+  const r = await fetch(`${baseURL}/Branding/Splashscreen`, { headers: { Authorization: `MediaBrowser Token="${await token(baseURL!)}"` } });
   expect(r.status).toBe(200);
   expect(r.headers.get('content-type')).toContain('image/png');
   const got = Buffer.from(await r.arrayBuffer());

@@ -18,7 +18,7 @@ async function call(baseURL: string, path: string, opts: { tok?: string | null; 
   const tok = opts.tok === undefined ? adminTok : opts.tok;
   const r = await fetch(`${baseURL}${path}`, {
     method: opts.method ?? 'GET',
-    headers: { ...(tok ? { 'X-Emby-Token': tok } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...(tok ? { Authorization: `MediaBrowser Token="${tok}"` } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   const text = await r.text();
