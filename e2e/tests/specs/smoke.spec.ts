@@ -53,8 +53,9 @@ test('series detail shows 2 seasons, episode detail loads', async ({ page, baseU
 
   const ep = (await items(baseURL!, `IncludeItemTypes=Episode&ParentId=${series.Id}&SortBy=SortName`)).Items[0];
   await page.goto(`/web/index.html#/details?id=${ep.Id}`);
-  await expect(page.locator('h1, .itemName').filter({ hasText: /Test Show|S01E01|Episode 1/ }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('.btnPlay').first()).toBeVisible();
+  // the series page stays in the DOM, hidden, after navigating: only the visible title and Play button are the episode's
+  await expect(page.locator('h1:visible, .itemName:visible').filter({ hasText: /Test Show|S01E01|Episode 1/ }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.btnPlay:visible').first()).toBeVisible();
 });
 
 test('playback starts (currentTime > 1)', async ({ page, baseURL }) => {

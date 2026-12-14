@@ -243,7 +243,7 @@ test('API: RequestUsers restricts who may request', async ({ baseURL }) => {
 });
 
 test('WebSocket: JellyboostDiscoverLiveStart pushes JellyboostDiscoverLive', async ({ baseURL }) => {
-  const url = baseURL!.replace(/^http/, 'ws') + `/websocket?api_key=${viewerTok}&deviceId=jb-e2e-ws`;
+  const url = baseURL!.replace(/^http/, 'ws') + `/websocket?ApiKey=${viewerTok}&deviceId=jb-e2e-ws`;
   const msg: any = await new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     const timer = setTimeout(() => { ws.close(); reject(new Error('no JellyboostDiscoverLive message within 30s')); }, 30_000);
