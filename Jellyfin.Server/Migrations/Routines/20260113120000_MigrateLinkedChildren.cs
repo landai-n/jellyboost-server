@@ -42,14 +42,14 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
         ILibraryManager libraryManager,
         IServerApplicationHost appHost,
         IServerApplicationPaths appPaths,
-        Jellyboost.Abstractions.IArchiveInventory archive)
+        Jellyboost.Abstractions.IArchiveInventory? archive = null) // JELLYBOOST: optional, so upstream's own tests construct it unchanged
     {
         _logger = loggerFactory.CreateLogger<MigrateLinkedChildren>();
         _dbProvider = dbProvider;
         _libraryManager = libraryManager;
         _appHost = appHost;
         _appPaths = appPaths;
-        _archive = archive;
+        _archive = archive ?? Jellyboost.Abstractions.NullArchiveInventory.Instance;
     }
 
     // JELLYBOOST: an archived item's file is on LTS, outside every library location, and the archive gate is not
